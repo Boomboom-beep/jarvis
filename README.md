@@ -2,7 +2,7 @@
 
 A terminal assistant you can type or talk to. The model runs on your computer: **Ternary Bonsai 2.5 27B (PTQ1_0)** served
 by `llama-server` from [PrismML's fork of llama.cpp](https://github.com/PrismML-Eng/llama.cpp), so there is no
-subscription. The model has one function (tool calling):
+subscription. The model has one function (tool calling); web search needs none (see below):
 
 | Function | What it does |
 | --- | --- |
@@ -107,6 +107,7 @@ python jarvis.py "my question"    # ask once and exit
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `JARVIS_SERVER` | `http://127.0.0.1:8080` | Where `llama-server` listens. |
+| `JARVIS_SEARCH` | on | `off` turns web search off. |
 | `JARVIS_THINK` | off | `1` lets the model think before commands and chat: slower, possibly more accurate. |
 | `JARVIS_VOICE` | `bm_lewis` | Another Kokoro voice, such as `bm_george` or `af_heart`. |
 | `JARVIS_WHISPER_MODEL` | `base.en` | Speech recognition; `small` is more accurate, `base` handles other languages. |
@@ -124,6 +125,19 @@ is sometimes wrong: refuse the command, or say "run a command to ..." to force o
 
 A vague request ("sort it out") should get a question back, not a command. Jarvis is given the current date and time,
 and the list of commands run or refused, so it does not have to guess them.
+
+## Web search
+
+Ask something that needs the web ("search for ...", today's news, the weather in a town) and Jarvis searches with
+[ddgs](https://pypi.org/project/ddgs/), a free library that asks public search engines, with no key. It works in the
+terminal and on the web page. Run `pip install -r requirements.txt` again to install it.
+
+- It searches without asking first, and shows the words it searched for and up to three sources. **The search words go to
+  outside search engines**, so set `JARVIS_SEARCH=off` if you do not want that. They are written from your messages only,
+  not from files or command output.
+- The answer comes from short snippets, not whole pages, so open a source when it matters.
+- A search and a command in one request do not combine; ask for them one at a time.
+- The free engines sometimes refuse or return nothing. Jarvis retries once.
 
 ## Several commands in a row
 
