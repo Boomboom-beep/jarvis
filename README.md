@@ -108,6 +108,7 @@ python jarvis.py "my question"    # ask once and exit
 | --- | --- | --- |
 | `JARVIS_SERVER` | `http://127.0.0.1:8080` | Where `llama-server` listens. |
 | `JARVIS_SEARCH` | on | `off` turns web search off. |
+| `JARVIS_PAGES` | on | `off` stops Jarvis opening web pages. |
 | `JARVIS_THINK` | off | `1` lets the model think before commands and chat: slower, possibly more accurate. |
 | `JARVIS_VOICE` | `bm_lewis` | Another Kokoro voice, such as `bm_george` or `af_heart`. |
 | `JARVIS_WHISPER_MODEL` | `base.en` | Speech recognition; `small` is more accurate, `base` handles other languages. |
@@ -135,9 +136,35 @@ terminal and on the web page. Run `pip install -r requirements.txt` again to ins
 - It searches without asking first, and shows the words it searched for and up to three sources. **The search words go to
   outside search engines**, so set `JARVIS_SEARCH=off` if you do not want that. They are written from your messages only,
   not from files or command output.
-- The answer comes from short snippets, not whole pages, so open a source when it matters.
+- Jarvis reads the first two results in full (see below) and uses short snippets for the rest.
 - A search and a command in one request do not combine; ask for them one at a time.
 - The free engines sometimes refuse or return nothing. Jarvis retries once.
+
+## Reading web pages
+
+Paste a link ("summarise https://...") and Jarvis opens it in a hidden Chromium with
+[Playwright](https://playwright.dev/python/) and answers from the page. After installing the requirements, download the
+browser once (about 150 MB or more):
+
+```bash
+playwright install chromium
+```
+
+On Debian or Ubuntu, `sudo playwright install-deps chromium` adds any missing system libraries. Playwright does not
+officially support Arch or CachyOS; if the browser will not start there, install the libraries it names with `pacman`.
+
+- It only reads: it never clicks, types, logs in or downloads. Page text goes to a request that cannot run commands.
+- Addresses on this computer and private network addresses are refused, including through redirects: the hidden browser
+  connects through a small filter inside Jarvis (so it ignores a system proxy). A device on your network that has a
+  public IPv6 address is not caught.
+- If the browser's sandbox cannot start on your system, pages are read without it and Jarvis warns you. Set
+  `JARVIS_PAGES=off` if you would rather not.
+- The web page's **Stop command** button does not stop a page being read.
+- Opening a page shows your IP address to that site and runs its scripts in the hidden browser, as visiting it would.
+  `JARVIS_PAGES=off` turns this off.
+- A request to do something with a link ("download", "save it to a file") is treated as a command request instead.
+  Only the first two links are read.
+- Long pages are cut, and sites that block automated browsers or need a login cannot be read.
 
 ## Several commands in a row
 
