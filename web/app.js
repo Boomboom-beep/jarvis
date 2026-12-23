@@ -54,13 +54,17 @@ function fail(error) { problem = error.message; refresh(); }
 function approval(event) {
   const card = element("div", "approval");
   card.dataset.id = event.id;
-  card.append(element("p", "", `Run this ${event.shell} command in ${event.folder}?`), element("pre", "", event.command));
+  card.dataset.search = event.search ? "yes" : "";
+  const question = event.search ? "Send this search? It was written after reading command output."
+    : (event.web ? "This command uses text found on the web. Check it carefully. " : "") +
+      `Run this ${event.shell} command in ${event.folder}?`;
+  card.append(element("p", "", question), element("pre", "", event.command));
   const buttons = element("div", "buttons");
   const choose = reply => {
     buttons.querySelectorAll("button").forEach(b => b.disabled = true);
     api("/api/approve", { id: event.id, reply }).catch(fail);
   };
-  buttons.append(button("Run", "primary", () => choose("yes")), button(event.several ? "Skip" : "Refuse", "", () => choose("no")));
+  buttons.append(button(event.search ? "Search" : "Run", "primary", () => choose("yes")), button(event.several ? "Skip" : "Refuse", "", () => choose("no")));
   if (event.several) buttons.append(button("Stop all", "", () => choose("stop")));
   card.append(buttons);
   add(card);                                        // no button is focused, so a stray Enter cannot run it
@@ -80,7 +84,7 @@ function show(event) {
     const card = log.querySelector(`[data-id="${CSS.escape(event.id)}"]`);
     if (!card) return;
     card.classList.add("done");
-    card.querySelector(".buttons").replaceWith(element("p", "", { yes: "You ran this.", no: "You said no.", stop: "You stopped here." }[event.reply]));
+    card.querySelector(".buttons").replaceWith(element("p", "", { yes: card.dataset.search ? "You sent this search." : "You ran this.", no: "You said no.", stop: "You stopped here." }[event.reply]));
   } else if (event.type === "output") {
     if (!output) { output = element("pre", "output"); add(output); }
     const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
