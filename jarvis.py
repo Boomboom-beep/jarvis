@@ -178,6 +178,7 @@ def ask_approval(command):
 def ask_search(query):
     """A search written after reading command output could carry something private, so it is shown before it is sent."""
     print(f"\n{BOT} wants to send this search, written after reading command output:\n  {query}")
+    print("What it finds may be used by a later command in this request.")
     if not sys.stdin.isatty():
         return None
     return input('Send it? Type "yes" to search, "stop" to cancel the rest, anything else to skip: ')
@@ -276,6 +277,13 @@ def model_view(messages, acting):
     for message in messages:
         message = dict(message)
         reported = message.pop("from_output", False)
+        if message.pop("from_web", False) and acting:     # built with a value from the web, which must not carry over
+            if message.get("tool_calls"):
+                message["content"] = ""
+                message["tool_calls"] = [{"function": {"name": "run_command", "arguments": {
+                    "command": "(used a value from the web; not repeated)"}}} for _ in message["tool_calls"]]
+            elif message["role"] == "tool" and not message["content"].startswith("Exit code"):
+                message["content"] = "NOT RUN."          # it would quote the command
         if message["role"] == "tool" and message["content"].startswith("Exit code"):
             message["content"] = message["content"].split(" Output:")[0] + " The user was shown the output."
         elif reported and acting:
@@ -594,12 +602,12 @@ def use_tools(message, new):
         new.append({"role": "tool", "tool_name": function.get("name", ""), "content": result})
 
 
-# Steps that are plainly searches; the router decides about the others.
-SEARCH_STEP = re.compile(r"(search (the web|online|the internet)|look up|google)\b", re.I)
+# Steps that are plainly web searches; the router decides about the others.
+SEARCH_STEP = re.compile(r"search (the web|online|the internet)\b", re.I)
 
 
 def step_kind(step):
-    return "SEARCH" if SEARCH_STEP.match(step) or route(step) == "SEARCH" else "COMMAND"
+    return "SEARCH" if SEARCH_STEP.match(step) else route(step)
 
 
 def web_value(step, found):
@@ -620,12 +628,14 @@ def run_steps(steps, kinds, past, new):
     say("\n".join([f"{len(steps)} steps:"] + [f"  {number}. {step}" for number, step in enumerate(steps, 1)]))
     summary = []
     output, found, searched = "", "", False       # for this request only; never kept in the conversation
+    missed = False                                # the last search did not happen
     for number, (step, kind) in enumerate(zip(steps, kinds), 1):
         if _stop:
             summary.append(f"Step {number} was not run, because you stopped.")
             continue
         say(f"\nStep {number} of {len(steps)}: {step}")
         if kind == "SEARCH":
+            found, missed = "", True              # never hand on an older search's answer in place of this one
             if not SEARCH:
                 say("Web search is turned off.")
                 summary.append(f"Step {number}, {step}: not searched, web search is off.")
@@ -640,7 +650,7 @@ def run_steps(steps, kinds, past, new):
                         summary.append(f"Step {number}, {step}: not searched.")
                         continue
                 found = search_answer(step, past, query)
-                searched = True
+                searched, missed = True, False
                 say(found)
                 summary.append(f"Step {number}, {step}: {found}")
             except JarvisError as e:
@@ -651,6 +661,8 @@ def run_steps(steps, kinds, past, new):
         _declined = False
         hint = web_value(step, found) if found else ""
         _web_used = bool(hint)
+        if missed:
+            say("The search before this did not happen, so nothing here was looked up. Check the command.")
         ask = {"role": "user", "content": step}
         sent = ask
         if hint:
@@ -670,6 +682,9 @@ def run_steps(steps, kinds, past, new):
         first = len(new)
         use_tools(message, new)
         _web_used = False
+        if hint:
+            for made in new[first - 1:]:          # the call and its result
+                made["from_web"] = True
         results = [m["content"] for m in new[first:]]
         printed = [r.split(" Output:\n", 1)[1] for r in results if r.startswith("Exit code") and " Output:\n" in r]
         output = (output + "".join(printed))[-1500:]

@@ -55,7 +55,7 @@ function approval(event) {
   const card = element("div", "approval");
   card.dataset.id = event.id;
   card.dataset.search = event.search ? "yes" : "";
-  const question = event.search ? "Send this search? It was written after reading command output."
+  const question = event.search ? "Send this search? It was written after reading command output, and what it finds may be used by a later command."
     : (event.web ? "This command uses text found on the web. Check it carefully. " : "") +
       `Run this ${event.shell} command in ${event.folder}?`;
   card.append(element("p", "", question), element("pre", "", event.command));

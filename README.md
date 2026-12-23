@@ -172,7 +172,9 @@ Ask for both in one request, in either order, and Jarvis lists the steps and wor
 - "run uname -r and then search for news about that kernel": the command's output is used to write the search. Because
   that could put something private into it, **you see the search and approve it** before it is sent.
 - "search for the latest Node version and save it to version.txt": one short value is taken from the search answer, shown
-  to you, and given to the command.
+  to you, and given to the command. It is not carried into later
+  requests. If a search is skipped or fails, the command after it is still offered, with a warning that nothing was
+  looked up.
 
 **Be careful with the second kind.** A web page can lie, and could try to slip something harmful into that value. The
 value is cut to one short line and the command is marked as using web text, but your approval is the real protection.
