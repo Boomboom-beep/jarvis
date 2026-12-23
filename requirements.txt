@@ -2,3 +2,4 @@ faster-whisper
 kokoro-onnx
 sounddevice
 numpy
+ddgs
