@@ -1,0 +1,144 @@
+# Jarvis
+
+A terminal assistant you can type or talk to. The model runs on your computer: **Ternary Bonsai 2.5 27B (PTQ1_0)** served
+by `llama-server` from [PrismML's fork of llama.cpp](https://github.com/PrismML-Eng/llama.cpp), so there is no
+subscription. The model has one function (tool calling):
+
+| Function | What it does |
+| --- | --- |
+| `run_command` | Proposes a command as a string. You see it, and it runs only if you type `yes` (human in the loop). |
+
+## Setup
+
+1. **llama-server and the model.** You need PrismML's fork: the model card says standard
+   llama.cpp rejects PTQ1_0 (support there was still incomplete in December 2026).
+
+   **Get the fork**, either way:
+
+   - Ready-made: download the file for your system from the
+     [releases page](https://github.com/PrismML-Eng/llama.cpp/releases) and unpack it. For an NVIDIA card take a
+     `cuda` one (on Windows also the matching `cudart` zip, unpacked into the same folder).
+   - Build it (NVIDIA; use `-DGGML_VULKAN=ON` for other cards, neither on macOS):
+
+     ```bash
+     git clone https://github.com/PrismML-Eng/llama.cpp
+     cd llama.cpp
+     cmake -B build -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
+     cmake --build build --config Release -j      # llama-server ends up in build/bin
+     ```
+
+   **Download the model** (about 6 GB; `hf` comes with `pip install huggingface_hub`):
+
+   ```bash
+   hf download prism-ml/Ternary-Bonsai-2.5-27B-gguf Ternary-Bonsai-2.5-27B-PTQ1_0.gguf --local-dir .
+   ```
+
+   **Start the server** and leave it running (in the folder with the model; on Windows use `llama-server.exe` and put it
+   all on one line):
+
+   ```bash
+   llama-server -m Ternary-Bonsai-2.5-27B-PTQ1_0.gguf \
+     --host 127.0.0.1 --port 8080 \
+     --jinja --reasoning-format deepseek \
+     -ngl 99 -fa on -c 16384 -np 1 \
+     --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0
+   ```
+
+   | Flag | What it does |
+   | --- | --- |
+   | `--jinja` | Uses the model's chat template; needed for `run_command`. |
+   | `--reasoning-format deepseek` | Keeps any thinking apart from the answer. |
+   | `-ngl 99` | Puts the model on the graphics card. Use `-ngl 0` for CPU only (slow). |
+   | `-fa on` | Flash attention: less memory, faster. |
+   | `-c 16384` | How much conversation fits. Lower it to `8192` if you run out of memory. |
+   | `-np 1` | One user at a time, which saves graphics memory. |
+   | `--temp` to `--min-p` | The model card's settings for use without thinking. |
+
+   The model card also suggests `--presence-penalty 1.5`; it is left out here because commands repeat names and flags.
+   Expect to need roughly 8 GB of graphics memory at this context size. On Apple Silicon the model card recommends the
+   PQ2_0 file instead of PTQ1_0.
+
+2. **Jarvis** (in this folder). The voice needs Python 3.10 to 3.13, **not 3.14**. If `python3 --version` says 3.14,
+   use [uv](https://docs.astral.sh/uv/) instead of the three commands below:
+   `uv venv --python 3.13 && source .venv/bin/activate && uv pip install -r requirements.txt`
+
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate          # Windows: .venv\\Scripts\\activate
+   pip install -r requirements.txt
+   ```
+
+   Linux also needs the audio libraries: `sudo pacman -S portaudio` (Arch, CachyOS) or
+   `sudo apt install libportaudio2` (Debian, Ubuntu).
+
+3. **Try it.**
+
+   ```bash
+   python jarvis.py "say hello"
+   ```
+
+## Web page
+
+With `llama-server` running, start this instead of `jarvis.py`:
+
+```bash
+python web.py                     # opens the page in your browser
+python web.py --no-open           # only print the address
+python web.py --port 9000         # default is 8765 (llama-server's own page is on 8080)
+```
+
+Type in the box, or press **Mic**, talk, and press it again. Tick **Read aloud** for the Lewis voice. Each command is
+shown with **Run** and **Refuse** buttons (and **Stop all** when there are several steps); nothing runs until you click
+**Run**, and speech cannot click it. **Stop command** ends a command that is running. Close with Ctrl+C in the terminal.
+
+- The page only answers on this computer, and only with the secret key in the address that `web.py` prints (new each
+  start). Do not share that address or put the page behind a public proxy: whoever has it can run commands as you.
+- Commands cannot be typed into, so ones that ask for a password or a "y/n" fail or stop. Use the terminal for those.
+- One conversation at a time. **New chat** forgets it.
+
+## Terminal
+
+```bash
+python jarvis.py                  # type, or press Enter on an empty line to talk
+python jarvis.py --speak          # answers are read aloud
+python jarvis.py "my question"    # ask once and exit
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `JARVIS_SERVER` | `http://127.0.0.1:8080` | Where `llama-server` listens. |
+| `JARVIS_THINK` | off | `1` lets the model think before commands and chat: slower, possibly more accurate. |
+| `JARVIS_VOICE` | `bm_lewis` | Another Kokoro voice, such as `bm_george` or `af_heart`. |
+| `JARVIS_WHISPER_MODEL` | `base.en` | Speech recognition; `small` is more accurate, `base` handles other languages. |
+
+Answers are read by Kokoro's Lewis voice. The first one downloads it (about 350 MB), and the first spoken question
+downloads the speech recognition model (about 150 MB). Ctrl+C stops the voice. Jarvis remembers the conversation until you close it.
+
+Thinking is switched off in each request unless `JARVIS_THINK=1`. Any `<think>` text that still arrives is removed
+before Jarvis reads commands, steps or answers. The model is whatever `llama-server` loaded.
+
+## Chat or command
+
+Jarvis first asks the model whether your message needs a command. If not, it just talks. This adds a short delay, and it
+is sometimes wrong: refuse the command, or say "run a command to ..." to force one.
+
+A vague request ("sort it out") should get a question back, not a command. Jarvis is given the current date and time,
+and the list of commands run or refused, so it does not have to guess them.
+
+## Several commands in a row
+
+Ask for more than one thing ("make a folder called work, go into it and list it") and Jarvis lists the steps, then
+asks you about each command. Type `yes` to run it, `stop` to cancel the rest, or anything else to skip just that one.
+A `cd` carries over to the next command (not in PowerShell). The summary at the end comes from the real exit codes.
+
+## Safety
+
+- A local model makes mistakes. Read each command before you type `yes`.
+- Every command is approved separately. A refused command is never run, and the model is told so. For a single
+  request it then answers in words; with several steps it moves on to the next one.
+- Commands with hidden characters are refused. Speech never counts as `yes`.
+- **Text in files and command output is not obeyed** (prompt injection). The model that can run commands never sees
+  command output. A second request, with no function, turns the output into the spoken answer, so a file saying "ignore
+  your instructions" cannot lead to a command. That answer can still be wrong or misled, so trust the output on screen.
+- The price: Jarvis cannot build a new command from what an earlier one printed ("do what notes.txt says", "delete
+  the biggest file you just listed"), or retry by itself after an error. Name the file or command yourself.

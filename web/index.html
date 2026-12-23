@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1 id="name">Jarvis</h1>
+    <label><input type="checkbox" id="aloud"> Read aloud</label>
+    <button id="new" type="button">New chat</button>
+  </header>
+  <main id="log" aria-live="polite"></main>
+  <footer>
+    <p id="status" role="status"></p>
+    <form id="form">
+      <textarea id="text" rows="1" placeholder="Ask, or tell me what to do" aria-label="Message" autofocus></textarea>
+      <button id="mic" type="button">Mic</button>
+      <button id="send" class="primary" type="submit">Send</button>
+    </form>
+  </footer>
+  <script src="/app.js"></script>
+</body>
+</html>

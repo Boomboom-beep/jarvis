@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# local settings and secrets
+.env
+
+# models and recordings (large; download them, do not commit them)
+*.gguf
+*.onnx
+voices-*.bin
+*.part
+*.wav
+
+*.log
+*.zip
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
