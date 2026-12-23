@@ -154,10 +154,16 @@ On Debian or Ubuntu, `sudo playwright install-deps chromium` adds any missing sy
 officially support Arch or CachyOS; if the browser will not start there, install the libraries it names with `pacman`.
 
 - It only reads: it never clicks, types, logs in or downloads. Page text goes to a request that cannot run commands.
-- Addresses on this computer or your home network are refused.
-- Opening a page shows your IP address to that site and runs its scripts in the sandboxed browser, as visiting it would.
+- Addresses on this computer and private network addresses are refused, including through redirects: the hidden browser
+  connects through a small filter inside Jarvis (so it ignores a system proxy). A device on your network that has a
+  public IPv6 address is not caught.
+- If the browser's sandbox cannot start on your system, pages are read without it and Jarvis warns you. Set
+  `JARVIS_PAGES=off` if you would rather not.
+- The web page's **Stop command** button does not stop a page being read.
+- Opening a page shows your IP address to that site and runs its scripts in the hidden browser, as visiting it would.
   `JARVIS_PAGES=off` turns this off.
-- A link together with words such as "download" or "save" is treated as a command request instead.
+- A request to do something with a link ("download", "save it to a file") is treated as a command request instead.
+  Only the first two links are read.
 - Long pages are cut, and sites that block automated browsers or need a login cannot be read.
 
 ## Several commands in a row
