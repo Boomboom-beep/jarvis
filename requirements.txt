@@ -3,3 +3,4 @@ kokoro-onnx
 sounddevice
 numpy
 ddgs
+playwright
