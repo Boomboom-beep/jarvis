@@ -445,6 +445,9 @@ def search_query(text, past, output=""):
 
 def search_engines():
     """Every ddgs engine except Bing, Google and those that get their results from them."""
+    from ddgs import __version__
+    if tuple(map(int, re.findall(r"\d+", __version__)[:3])) < (9, 11, 3):     # some older ones search everywhere instead
+        raise JarvisError("Web search needs a newer ddgs: pip install -r requirements.txt")
     from ddgs.engines import ENGINES
     names = [name for name, engine in ENGINES["text"].items()
              if not {name, getattr(engine, "provider", name)} & {"bing", "google"}]
@@ -475,7 +478,7 @@ def web_search(query):
             result = (one_line(item.get("title"), 150),
                       address if address.startswith(("http://", "https://")) else "",
                       one_line(item.get("body"), 500))
-            if result not in results:
+            if any(result) and result not in results:
                 results.append(result)
         if any(address for _, address, _ in results):
             break
@@ -655,9 +658,10 @@ def search_answer(text, past, query=None):
     if not results:
         return "The search found nothing."
     pages = {}
-    if PAGES:                           # read the first two results in full; the snippets are the fallback
+    addresses = [address for _, address, _ in results if address][:2]
+    if PAGES and addresses:             # read the first two results in full; the snippets are the fallback
         try:
-            pages = read_pages([address for _, address, _ in results if address][:2], 6000)
+            pages = read_pages(addresses, 6000)
         except JarvisError as e:
             say(f"(Using search snippets only. {e})")
     listed = "\n\n".join(f"{title}\n{address}\n{pages.get(address, snippet)}" for title, address, snippet in results)
