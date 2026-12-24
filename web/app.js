@@ -13,6 +13,8 @@ const key = sessionStorage.getItem("key") || "";
 let next = 0, epoch = 0, busy = false, output = null, live = false, problem = "";
 let player = null, recording = null, transcribing = false;
 let listener = null, awake = false, speaking = 0, voiceRun = 0, making = Promise.resolve(), playing = Promise.resolve();
+let reply = null, follow = false;
+const unfinished = new Set();                        // answers still being revealed
 
 async function api(path, body, type = "application/json") {
   const options = { headers: { "X-Jarvis-Key": key } };
@@ -76,11 +78,24 @@ function show(event) {
   if (event.type !== "output") output = null;
   if (event.type === "user") add(element("div", "message user", event.text));
   else if (event.type === "note") add(element("div", "message note", event.text));
-  else if (event.type === "error") add(element("div", "message error", event.text));
-  else if (event.type === "answer") {
-    add(element("div", "message answer", event.text));
+  else if (event.type === "error") {
+    if (reply) { finishReply(reply); reply = null; }
+    add(element("div", "message error", event.text));
+  } else if (event.type === "answer") {
+    if (reply) {                                     // already on the page: show the rest once it has been said
+      const spoken = reply;
+      reply = null;
+      spoken.full = event.text;
+      playing.then(() => finishReply(spoken));
+    } else add(element("div", "message answer", event.text));
   } else if (event.type === "speech") {
-    if (live && $("aloud").checked) speak(event.text);
+    if (!live || !$("aloud").checked) return;
+    if (!reply) {
+      reply = { node: element("div", "message answer"), all: "" };
+      unfinished.add(reply);
+      add(reply.node);
+    }
+    speak(event.text, reply);
   } else if (event.type === "approval") approval(event);
   else if (event.type === "decision") {
     const card = log.querySelector(`[data-id="${CSS.escape(event.id)}"]`);
@@ -114,7 +129,7 @@ async function poll() {
   for (;;) {
     try {
       const data = await (await api(`/api/events?after=${next}&epoch=${epoch}&busy=${busy ? 1 : 0}`)).json();
-      if (data.epoch !== epoch) { log.textContent = ""; output = null; epoch = data.epoch; }
+      if (data.epoch !== epoch) { log.textContent = ""; output = null; reply = null; unfinished.clear(); epoch = data.epoch; }
       if (problem.startsWith("Lost")) problem = "";
       document.title = $("name").textContent = data.name;
       data.events.forEach(show);
@@ -172,30 +187,69 @@ $("new").addEventListener("click", () => { problem = ""; stopSpeaking(); api("/a
 function stopSpeaking() {
   voiceRun++;                                        // drops whatever is still queued
   speaking = 0;
+  follow = false;
   making = playing = Promise.resolve();
   if (player) { player.pause(); URL.revokeObjectURL(player.src); player = null; }
+  unfinished.forEach(finishReply);
+}
+// The text of an answer that is not being said (any more) appears at once.
+function finishReply(answer) {
+  setText(answer, answer.full ?? answer.all);
+  if (answer.full !== undefined) unfinished.delete(answer);
+}
+function setText(answer, text) {
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  answer.node.textContent = text;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+// Show as much of a piece as has been said. There are no word times, so longer words get more of the sound.
+function reveal(answer, before, text, sound) {
+  const done = sound.currentTime / sound.duration || 0;
+  let shown = "", used = 0;
+  for (const word of text.includes("```") ? [text] : text.match(/\s*\S+\s*/g) || [text]) {
+    if (used / text.length > done) break;
+    shown += word;
+    used += word.length;
+  }
+  setText(answer, before + shown);
 }
 // Pieces of an answer arrive one by one. Each is made while the one before it plays.
-function speak(text) {
-  const run = voiceRun;
+function speak(text, answer) {
+  const run = voiceRun, before = answer.all;
+  answer.all += text;
   speaking++;
   const sound = making.then(async () => run === voiceRun ? (await api("/api/speak", { text })).blob() : null);
   making = sound.catch(() => {});
   playing = playing.then(async () => {
     const blob = await sound;
-    if (run !== voiceRun || !blob || !blob.size) return;
-    player = new Audio(URL.createObjectURL(blob));
-    const current = player;
-    await new Promise((done, broken) => {
-      current.onended = current.onpause = done;
-      current.onerror = () => broken(new Error("The sound could not be played."));
-      current.play().catch(broken);
-    });
-    URL.revokeObjectURL(current.src);
-  }).catch(error => { if (run === voiceRun && error.name !== "AbortError") fail(error); })
-    .finally(() => { if (run === voiceRun) { speaking--; refresh(); } });
+    if (run !== voiceRun) return;
+    if (blob.size) {
+      player = new Audio(URL.createObjectURL(blob));
+      const current = player;
+      const timer = setInterval(() => { if (run === voiceRun) reveal(answer, before, text, current); }, 40);
+      try {
+        await new Promise((done, broken) => {
+          current.onended = current.onpause = done;
+          current.onerror = () => broken(new Error("The sound could not be played."));
+          current.play().catch(broken);
+        });
+      } finally {
+        clearInterval(timer);
+        URL.revokeObjectURL(current.src);
+      }
+    }
+    if (run === voiceRun) setText(answer, before + text);
+  }).catch(error => {
+    if (run !== voiceRun || error.name === "AbortError") return;
+    setText(answer, before + text);
+    fail(error);
+  }).finally(() => { if (run === voiceRun) { speaking--; refresh(); } });
 }
 $("aloud").addEventListener("change", () => { if (!$("aloud").checked) stopSpeaking(); });
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") { stopSpeaking(); refresh(); }
+});
 
 // ---- voice in: raw samples go to web.py, which runs faster-whisper
 async function openMic(hear) {
@@ -269,17 +323,19 @@ async function startListening() {
     if (waiting.length > 350) waiting.shift();       // keep about 30 seconds while web.py is busy
     if (sending || waiting.length < 3) return;       // about a quarter of a second
     sending = true;
-    const blocks = waiting, reset = fresh;
+    const blocks = waiting, reset = fresh, again = fresh && follow;
     waiting = []; fresh = false;
+    if (again) follow = false;
     try {
-      const path = `/api/wake?rate=${mine.context.sampleRate}${reset ? "&reset=1" : ""}`;
+      const path = `/api/wake?rate=${mine.context.sampleRate}${reset ? "&reset=1" : ""}${again ? "&follow=1" : ""}`;
       const heard = await (await api(path, new Blob(blocks), "application/octet-stream")).json();
       if (listener === mine && !deaf()) {
         awake = heard.awake;
         if (heard.text) {
           $("aloud").checked = true;
           busy = true;                               // stops listening until the answer is in
-          if (!await send(heard.text)) busy = false;
+          if (await send(heard.text)) follow = true; // listen again once this has been answered
+          else busy = false;
         }
         refresh();
       }
@@ -293,6 +349,7 @@ async function startListening() {
 }
 
 async function stopListening() {
+  follow = false;
   wakeRun++;
   const mic = listener;
   listener = null;

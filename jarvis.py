@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -161,7 +162,10 @@ _web_used = False        # the command being proposed was given a value found on
 
 def say(text=""):
     """Tell the user what is happening. web.py replaces this, and the two functions for commands, to use the browser."""
-    print(text)
+    if voice and voice.started:             # not in the middle of the words being said
+        voice.later.append(text)
+    else:
+        print(text)
 
 
 def show_output(line):
@@ -267,12 +271,18 @@ def read_reply(message):
     return reply
 
 
+voice = None              # the terminal Voice for the answer in progress
 speech = None             # set while answers are read aloud: a function that takes the next piece to say
 _said = False             # part of the current answer has already gone to it
 
 
+# What an answer is cut into: a whole code block, a whole link, or a word, each with the space after it.
+TOKEN = re.compile(r"```.*?(?:```|$)\S*\s*|\[[^\]\n]*\]\([^)\n]*\)\S*\s*|\S+\s*|\s+", re.S)
+
+
 class Phrases:
-    """Cuts an answer into pieces to say while it is still arriving: first FIRST_WORDS words, then whole sentences."""
+    """Cuts an answer into pieces to say while it is still arriving: first FIRST_WORDS words, then whole sentences.
+    The pieces are the answer exactly as written, so they can be shown as they are said."""
 
     def __init__(self, say_piece):
         self.say_piece, self.used, self.started = say_piece, 0, False
@@ -282,14 +292,17 @@ class Phrases:
         if not final:                               # hold back what is still open: a tag, a code block or a link
             if text.count("```") % 2:
                 text = text.rsplit("```", 1)[0]
-            text = re.sub(r"<[^<>]{0,8}$|\[[^\]]*(\]\([^)]*)?$", "", text)
-        words = re.findall(r"\S+\s*", plain_speech(text))
+            text = re.sub(r"<[^<>]{0,8}$|\[[^\]]*(\](\([^)]*)?)?$", "", text)
+        words = TOKEN.findall(text[self.used:])
         if not final and words and not words[-1][-1].isspace():
             words.pop()                             # the last word may not be finished
-        start = self.used
+        start = 0
         for end in range(start + 1, len(words) + 1):
             word = words[end - 1]
-            ends = re.search(r"[.!?][\"')\]]*\s*$", word) or "\n" in word
+            if word.startswith("```") and end - 1 > start:      # a code block is a piece of its own
+                self.piece(words[start:end - 1])
+                start = end - 1
+            ends = word.startswith("```") or re.search(r"[.!?][\"')\]*_]*\s*$", word) or "\n" in word
             pause = end - start >= 12 and re.search(r"[,;:]\s*$", word)         # a very long sentence
             if ends or pause or (not self.started and end - start >= FIRST_WORDS):
                 self.piece(words[start:end])
@@ -297,14 +310,13 @@ class Phrases:
         if final and start < len(words):
             self.piece(words[start:])
             start = len(words)
-        self.used = start
+        self.used += sum(map(len, words[:start]))
 
     def piece(self, words):
         global _said
-        text = "".join(words).strip()
-        if re.search(r"\w", text):
-            self.started = _said = True
-            self.say_piece(text)
+        _said = True
+        self.started = self.started or bool(re.search(r"\w", "".join(words)))
+        self.say_piece("".join(words))
 
 
 def read_stream(response, phrases, thinking):
@@ -895,9 +907,53 @@ def transcribe(audio):
     return " ".join(s.text.strip() for s in segments).strip()
 
 
+# ---------------------------------------------------------------- keys
+
+class Keys:
+    """While open, single key presses can be read without Enter. Does nothing when there is no keyboard."""
+
+    def __enter__(self):
+        self.on, self.old = sys.stdin.isatty(), None
+        if self.on and os.name != "nt":
+            import termios
+            import tty
+            self.old = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin.fileno())          # Ctrl+C still works as usual
+        return self
+
+    def __exit__(self, *error):
+        if self.old:
+            import termios
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.old)
+
+    def escape(self):
+        """Whether Esc was pressed. Arrow keys and the like, which also start with that code, do not count."""
+        if not self.on:
+            return False
+        if os.name == "nt":
+            import msvcrt
+            pressed = False
+            while msvcrt.kbhit():
+                pressed = msvcrt.getwch() == "\x1b" or pressed
+            return pressed
+        import select
+        if not select.select([sys.stdin], [], [], 0)[0]:
+            return False
+        return os.read(sys.stdin.fileno(), 64) == b"\x1b"
+
+
 # ---------------------------------------------------------------- wake word
 
 WAKE_PHRASE = re.compile(rf"^\W*(?:hey|hi|okay|ok)\W+{re.escape(BOT)}\b[\s,.!?:;-]*", re.I)
+
+
+# Said on its own, this ends the conversation: "no thanks", "that's all", "goodbye", "never mind" and the like.
+DISMISS = re.compile(
+    r"^\W*(?:(?:ok|okay|no|nope|nah|alright|right|great|cool|perfect|thanks|thank you|cheers)\W+)*"
+    r"(?:no|nope|nah|thanks|thank you|cheers|that(?:'s| is| will be|'ll be) (?:all|it|enough|everything)|"
+    r"nothing(?: else)?|never ?mind|stop(?: listening)?|good ?bye|bye|see you(?: later)?|i(?:'m| am) (?:good|done|fine)|"
+    r"we(?:'re| are) done|go to sleep|cancel|shut up|be quiet)"
+    rf"(?:\W+(?:thanks|thank you|{re.escape(BOT)}|for now|then|cheers|bye))*\W*$", re.I)
 
 
 def talking(window, newest):
@@ -932,31 +988,39 @@ class Wake:
             return ""
         if self.quiet < WAKE_SILENCE and len(self.audio) < 25 * SAMPLE_RATE:
             return ""
+        length = len(self.audio) / SAMPLE_RATE
         said = transcribe(self.audio)
         self.audio, self.speaking, self.quiet = None, False, 0.0
         called = WAKE_PHRASE.match(said)
         if not called and not self.awake:
             return ""                                            # not meant for Jarvis: forget it
         request = said[called.end():] if called else said
+        if DISMISS.match(request.replace("\u2019", "'")):
+            self.awake = 0.0
+            return ""
         if re.search(r"\w", request):
             self.awake = 0.0
             return request
-        if called:
-            self.awake = float(WAKE_WAIT)
+        # Noise with no words in it uses up the time too, or a fan would keep Jarvis listening for ever.
+        self.awake = float(WAKE_WAIT) if called else max(0.0, self.awake - length)
         return ""
 
 
-def wait_for_request(wake):
-    """Listen on the default microphone until something is asked of Jarvis. The microphone is closed afterwards, so
-    Jarvis does not hear itself answer."""
+def wait_for_request(wake, follow=False):
+    """Listen on the default microphone until something is asked of Jarvis, or return None when Esc is pressed. With
+    `follow`, the next thing said counts without "hey Jarvis". The microphone is closed afterwards, so Jarvis does not
+    hear itself answer."""
     try:
         import sounddevice as sd
     except (ImportError, OSError) as e:
         raise JarvisError(f"Voice input is not set up: {e}. Run: pip install -r requirements.txt (see README.md).")
     wake.reset()
+    if follow:
+        wake.awake = float(WAKE_WAIT)
+        print("Listening...")
     try:
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream:
-            while True:
+        with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream, Keys() as keys:
+            while not keys.escape():
                 was = wake.awake
                 request = wake.feed(stream.read(SAMPLE_RATE // 4)[0][:, 0])
                 if request:
@@ -965,27 +1029,30 @@ def wait_for_request(wake):
                     print("Listening...")
                 elif was and not wake.awake:
                     print(f'Waiting for "Hey {BOT}".')
+            return None
     except sd.PortAudioError as e:
         raise JarvisError(f"Cannot use the microphone: {e}") from None
 
 
 def wake_chat():
-    """Hands-free: each "hey Jarvis" request is answered aloud. Ctrl+C goes back to typing. Commands are still only
-    approved at the keyboard."""
-    wake = Wake()
-    try:
-        load_whisper()                       # the first time, this downloads the model
-        print(f'Wake word on: say "Hey {BOT}". Press Ctrl+C to turn it off.')
-        while True:
-            request = wait_for_request(wake)
-            print(f"You said: {request}")
-            try:
-                turn(request, True)
-            except JarvisError as e:
-                print(f"Error: {e}")
+    """Hands-free: each "hey Jarvis" request is answered aloud, and follow-ups need no "hey Jarvis". Esc goes back to
+    typing. Commands are still only approved at the keyboard."""
+    wake, follow = Wake(), False
+    load_whisper()                               # the first time, this downloads the model
+    print(f'Wake word on: say "Hey {BOT}". Press Esc to turn it off.')
+    while True:
+        request = wait_for_request(wake, follow)
+        if request is None:
+            break
+        print(f"You said: {request}")
+        follow = False
+        try:
+            follow = not turn(request, True)     # Esc while he talks ends the conversation
+        except JarvisError as e:
+            print(f"Error: {e}")
+        if not follow:
             print(f'Waiting for "Hey {BOT}".')
-    except KeyboardInterrupt:
-        print("\nWake word off.")
+    print("Wake word off.")
 
 
 def plain_speech(text):
@@ -1031,24 +1098,44 @@ def synthesize(text):
 
 
 class Voice:
-    """Reads pieces of an answer on this computer's speakers. The next piece is synthesized while one plays."""
+    """Reads an answer on this computer's speakers, showing each word as it is said. The next piece is synthesized
+    while one plays. Esc stops the voice."""
 
     def __init__(self):
         self.texts, self.sounds = queue.Queue(), queue.Queue()
-        self.stopped, self.done, self.failed = threading.Event(), threading.Event(), False
-        for work in (self.make, self.play):
-            threading.Thread(target=work, daemon=True).start()
+        self.stopped, self.done, self.closed = threading.Event(), threading.Event(), threading.Event()
+        self.started, self.interrupted = False, False
+        self.shown, self.later, self.keys, self.watcher = "", [], None, None
+        self.player = threading.Thread(target=self.play, daemon=True)
+        self.player.start()
+        threading.Thread(target=self.make, daemon=True).start()
 
     def say(self, text):
+        if not self.started:                  # from here on there is nothing left to approve, so keys can be watched
+            self.started = True
+            self.keys = Keys().__enter__()
+            self.watcher = threading.Thread(target=self.watch, daemon=True)
+            self.watcher.start()
         self.texts.put(text)
+
+    def watch(self):
+        while not self.closed.wait(0.05):
+            if self.keys.escape():
+                self.interrupted = True
+                self.stop()
+                return
 
     def make(self):
         try:
             for text in iter(self.texts.get, None):
-                for sound in synthesize(text):
-                    if self.stopped.is_set():
-                        return
-                    self.sounds.put(sound)
+                sounds = list(synthesize(text))
+                if self.stopped.is_set():
+                    return
+                if sounds:
+                    import numpy as np
+                    self.sounds.put((text, np.concatenate([s[0] for s in sounds]), sounds[0][1]))
+                else:
+                    self.sounds.put((text, None, 0))
         except Exception as e:                    # a broken voice must not end the chat
             print(f"(Could not speak: {e})")
         finally:
@@ -1057,10 +1144,14 @@ class Voice:
     def play(self):
         try:
             import sounddevice as sd
-            for samples, rate in iter(self.sounds.get, None):
+            for text, samples, rate in iter(self.sounds.get, None):
                 if self.stopped.is_set():
                     break
+                if samples is None:
+                    self.show(text)
+                    continue
                 sd.play(samples, rate)
+                self.pace(text, len(samples) / rate)
                 sd.wait()
         except (ImportError, OSError) as e:       # OSError: the PortAudio library is missing
             print(f"(No voice: {e}. Run: pip install -r requirements.txt)")
@@ -1069,15 +1160,42 @@ class Voice:
         finally:
             self.done.set()
 
-    def finish(self):
-        """Wait until everything has been said. Ctrl+C stops it."""
+    def pace(self, text, seconds):
+        """Show the words of a piece while it plays. Kokoro gives no word times, so longer words get more of it."""
+        words = [text] if "```" in text else re.findall(r"\s*\S+\s*", text)
+        total, before, start = sum(map(len, words)), 0, time.monotonic()
+        for word in words:
+            if self.stopped.wait(max(0, start + seconds * before / total - time.monotonic())):
+                return
+            self.show(word)
+            before += len(word)
+
+    def show(self, text):
+        if not self.shown:
+            print(f"\n{BOT}: ", end="")
+        print(text, end="", flush=True)
+        self.shown += text
+
+    def finish(self, answer):
+        """Wait until everything has been said, then show whatever was not."""
         self.texts.put(None)
-        try:
-            while not self.done.wait(0.1):
-                pass
-        except KeyboardInterrupt:
-            self.stop()
-            print()
+        while not self.done.wait(0.05) and not self.stopped.is_set():
+            pass
+        self.player.join(1)
+        self.close()
+        if self.shown and answer.startswith(self.shown):
+            print(answer[len(self.shown):] + "\n")
+        else:
+            print(f"\n{BOT}: {answer}\n")
+        for line in self.later:
+            print(line)
+
+    def close(self):
+        self.closed.set()
+        if self.watcher:
+            self.watcher.join()
+            self.keys.__exit__()
+            self.watcher = None
 
     def stop(self):
         self.stopped.set()
@@ -1165,26 +1283,32 @@ def run_command(command):
 # ---------------------------------------------------------------- chat
 
 def turn(text, aloud):
-    global speech
+    """Answer one message. Returns True if the voice was stopped with Esc."""
+    global speech, voice
     print(f"{BOT} is thinking...")
     voice = Voice() if aloud else None
     speech = voice.say if voice else None
     try:
         answer = ask_bot(text)
-        print(f"\n{BOT}: {answer}\n")
-        if voice:
-            voice.finish()
+        if not voice:
+            print(f"\n{BOT}: {answer}\n")
+            return False
+        voice.finish(answer)
+        return voice.interrupted
     except BaseException:
         if voice:
             voice.stop()
+            voice.close()
+            if voice.shown:
+                print()
         raise
     finally:
-        speech = None
+        speech = voice = None
 
 
 def chat(aloud, wake=False):
     print(f"Talking to {BOT}. Type a question, or press Enter on an empty line to speak.\n"
-          "/speak reads answers aloud, /mute stops that, /wake listens for \"hey " + BOT + "\", /quit leaves.")
+          "/speak reads answers aloud (Esc stops the voice), /mute stops that, /wake listens for \"hey " + BOT + "\", /quit leaves.")
     if wake:
         try:
             wake_chat()

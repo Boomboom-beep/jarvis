@@ -118,7 +118,10 @@ python jarvis.py "my question"    # ask once and exit
 
 Tick **Wake word** in the page, or type `/wake` in the terminal (or start with `--wake`). Then say "Hey Jarvis, what
 time is it?" in one go, or say "Hey Jarvis", wait for **Listening...**, and ask within 8 seconds. Answers are read
-aloud. Untick the box, or press Ctrl+C in the terminal, to turn it off.
+aloud. Untick the box, or press **Esc** in the terminal, to turn it off.
+
+After an answer, Jarvis keeps listening for a follow-up, with no "Hey Jarvis" needed. It stops when you say something
+like "no thanks", "that's all", "never mind", "stop" or "goodbye", or say nothing for 8 seconds.
 
 - The sound stays on this computer: faster-whisper checks what it hears and forgets anything not said to Jarvis.
 - Jarvis does not listen while it is thinking or talking.
@@ -126,10 +129,11 @@ aloud. Untick the box, or press Ctrl+C in the terminal, to turn it off.
 - A television or another person saying "hey Jarvis" also counts, and web searches need no approval.
 
 When answers are read aloud, the voice starts as soon as the first 5 words have arrived, and continues sentence by
-sentence.
+sentence. The text appears word by word in time with the voice (the timing is estimated). **Esc** stops the voice
+and shows the rest at once.
 
 Answers are read by Kokoro's Lewis voice. The first one downloads it (about 350 MB), and the first spoken question
-downloads the speech recognition model (about 150 MB). Ctrl+C stops the voice. Jarvis remembers the conversation until you close it.
+downloads the speech recognition model (about 150 MB). Esc stops the voice; Ctrl+C quits Jarvis. Jarvis remembers the conversation until you close it.
 
 Thinking is switched off in each request unless `JARVIS_THINK=1`. Any `<think>` text that still arrives is removed
 before Jarvis reads commands, steps or answers. The model is whatever `llama-server` loaded.
