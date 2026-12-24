@@ -137,7 +137,6 @@ terminal and on the web page. Run `pip install -r requirements.txt` again to ins
   outside search engines**, so set `JARVIS_SEARCH=off` if you do not want that. They are written from your messages only,
   not from files or command output.
 - Jarvis reads the first two results in full (see below) and uses short snippets for the rest.
-- A search and a command in one request do not combine; ask for them one at a time.
 - The free engines sometimes refuse or return nothing. Jarvis retries once.
 
 ## Reading web pages
@@ -166,6 +165,23 @@ officially support Arch or CachyOS; if the browser will not start there, install
   Only the first two links are read.
 - Long pages are cut, and sites that block automated browsers or need a login cannot be read.
 
+## Commands and searches together
+
+Ask for both in one request, in either order, and Jarvis lists the steps and works through them:
+
+- "run uname -r and then search for news about that kernel": the command's output is used to write the search. Because
+  that could put something private into it, **you see the search and approve it** before it is sent.
+- "search for the latest Node version and save it to version.txt": one short value is taken from the search answer, shown
+  to you, and given to the command. It is not carried into later
+  requests. If a search is skipped or fails, the command after it is still offered, with a warning that nothing was
+  looked up.
+
+**Be careful with the second kind.** A web page can lie, and could try to slip something harmful into that value. The
+value is cut to one short line and the command is marked as using web text, but your approval is the real protection.
+
+You do not need to run `date` first: Jarvis already puts today's date and time into searches. A follow-up in a later
+message still cannot build a command from earlier output, and links are not chained this way.
+
 ## Several commands in a row
 
 Ask for more than one thing ("make a folder called work, go into it and list it") and Jarvis lists the steps, then
@@ -181,5 +197,6 @@ A `cd` carries over to the next command (not in PowerShell). The summary at the 
 - **Text in files and command output is not obeyed** (prompt injection). The model that can run commands never sees
   command output. A second request, with no function, turns the output into the spoken answer, so a file saying "ignore
   your instructions" cannot lead to a command. That answer can still be wrong or misled, so trust the output on screen.
+- The one exception is a single request that asks for a search and then a command (see "Commands and searches together").
 - The price: Jarvis cannot build a new command from what an earlier one printed ("do what notes.txt says", "delete
   the biggest file you just listed"), or retry by itself after an error. Name the file or command yourself.

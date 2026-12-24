@@ -50,7 +50,7 @@ class Session:
             self.events.append({"type": kind, **data})
             self.changed.notify_all()
 
-    # the three functions of jarvis.py that talk to the user
+    # the four functions of jarvis.py that talk to the user
     def say(self, text=""):
         if text.strip():
             self.add("note", text=text.strip("\n"))
@@ -63,11 +63,16 @@ class Session:
                 self.add("output", text="\n... (more output not shown)\n")
 
     def ask_approval(self, command):
+        return self.ask(command=command, shell=jarvis.SHELL, folder=os.getcwd(), web=jarvis._web_used)
+
+    def ask_search(self, query):
+        return self.ask(command=query, search=True)
+
+    def ask(self, **details):
         ask = {"id": secrets.token_urlsafe(8), "reply": None}
         with self.changed:
             self.pending = ask
-        self.add("approval", id=ask["id"], command=command, shell=jarvis.SHELL, folder=os.getcwd(),
-                 several=jarvis._several)
+        self.add("approval", id=ask["id"], several=jarvis._several, **details)
         with self.changed:
             self.changed.wait_for(lambda: ask["reply"] is not None)
             self.pending = None
@@ -262,6 +267,7 @@ class Handler(BaseHTTPRequestHandler):
 def connect():
     """Point jarvis.py at the page instead of the terminal."""
     jarvis.say, jarvis.show_output, jarvis.ask_approval = session.say, session.show_output, session.ask_approval
+    jarvis.ask_search = session.ask_search
     # No keyboard for commands: they must not wait for typing in the terminal behind the page.
     jarvis.RUN_OPTIONS = {"stdin": subprocess.DEVNULL}
     if os.name == "nt":
