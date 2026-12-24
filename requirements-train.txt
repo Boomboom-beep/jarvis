@@ -1,0 +1,3 @@
+# Only for training the speech model on your voice (python train_voice.py train)
+torch
+transformers

@@ -113,6 +113,7 @@ python jarvis.py "my question"    # ask once and exit
 | `JARVIS_THINK` | off | `1` lets the model think before commands and chat: slower, possibly more accurate. |
 | `JARVIS_VOICE` | `bm_lewis` | Another Kokoro voice, such as `bm_george` or `af_heart`. |
 | `JARVIS_WHISPER_MODEL` | `base.en` | Speech recognition; `small` is more accurate, `base` handles other languages. |
+| `JARVIS_SLANG` | on | `off` writes "gonna" as "going to". |
 
 ## Wake word
 
@@ -131,6 +132,27 @@ like "no thanks", "that's all", "never mind", "stop" or "goodbye", or say nothin
 When answers are read aloud, the voice starts as soon as the first 5 words have arrived, and continues sentence by
 sentence. The text appears word by word in time with the voice (the timing is estimated). **Esc** stops the voice
 and shows the rest at once.
+
+## Your voice and your slang
+
+Jarvis writes down casual speech as you say it ("gonna", "wanna", "kinda", "lemme", "dunno"). Set `JARVIS_SLANG=off`
+to get "going to" and "want to" instead.
+
+To make it recognise **your** voice better, train the speech model on recordings of you:
+
+```
+python train_voice.py record                  # read sentences aloud; 20 or more
+pip install -r requirements-train.txt         # large: PyTorch and Transformers, only needed for training
+python train_voice.py train
+```
+
+- Restart Jarvis afterwards. The trained model is only kept if it gets fewer words wrong than the ordinary one on
+  recordings it did not learn from. With few recordings the gain may be small or none.
+- `python train_voice.py record --sentences mine.txt` records your own lines, for names and words it gets wrong.
+- Recordings and the model stay in `~/.cache/jarvis`; nothing is uploaded. Training downloads the starting model once.
+- It uses an NVIDIA card if PyTorch finds one (stop llama-server first if it is full), otherwise the processor. On a slow
+  processor it can take 15 minutes or more.
+- `python train_voice.py forget` goes back to the ordinary model.
 
 Answers are read by Kokoro's Lewis voice. The first one downloads it (about 350 MB), and the first spoken question
 downloads the speech recognition model (about 150 MB). Esc stops the voice; Ctrl+C quits Jarvis. Jarvis remembers the conversation until you close it.

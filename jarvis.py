@@ -42,8 +42,13 @@ THINK = os.environ.get("JARVIS_THINK", "").strip().lower() in ("1", "true", "yes
 MAX_TOKENS = 8192 if THINK else 2048       # longest reply; thinking needs far more room
 WHISPER_MODEL = os.environ.get("JARVIS_WHISPER_MODEL", "base.en")
 SAMPLE_RATE = 16000
+SLANG = os.environ.get("JARVIS_SLANG", "").strip().lower() not in ("0", "false", "no", "off")
+# Whisper writes in the style of the text it is told came before. Without this it turns "gonna" into "going to".
+SLANG_HINT = ("Yeah, so I'm gonna check it, 'cause I wanna see. Kinda weird, y'know? Gotta go, lemme know, "
+              "dunno, it ain't bad.")
 VOICE = os.environ.get("JARVIS_VOICE", "bm_lewis")          # Kokoro's "Lewis", British male
 VOICE_DIR = Path.home() / ".cache" / "jarvis"
+MY_VOICE = VOICE_DIR / "my-voice"                 # the speech model trained on your voice (train_voice.py)
 VOICE_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 FIRST_WORDS = 5                 # the voice starts once this much of an answer has arrived
 WAKE_SILENCE = 0.8             # seconds of quiet that end what you are saying
@@ -911,14 +916,20 @@ def load_whisper():
     except ImportError:
         raise JarvisError("Voice input needs faster-whisper: pip install -r requirements.txt") from None
     if _whisper is None:
-        print(f"Loading the speech model '{WHISPER_MODEL}'...")
-        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+        mine = (MY_VOICE / "model.bin").is_file()
+        print("Loading the speech model trained on your voice..." if mine
+              else f"Loading the speech model '{WHISPER_MODEL}'...")
+        _whisper = WhisperModel(str(MY_VOICE) if mine else WHISPER_MODEL, device="cpu", compute_type="int8")
     return _whisper
+
+
+def speech_hint():
+    return SLANG_HINT if SLANG else None
 
 
 def transcribe(audio):
     """Speech to text on this computer (faster-whisper)."""
-    segments, _ = load_whisper().transcribe(audio, vad_filter=True)
+    segments, _ = load_whisper().transcribe(audio, vad_filter=True, initial_prompt=speech_hint())
     return " ".join(s.text.strip() for s in segments).strip()
 
 
