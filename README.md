@@ -149,7 +149,8 @@ and the list of commands run or refused, so it does not have to guess them.
 ## Web search
 
 Ask something that needs the web ("search for ...", today's news, the weather in a town) and Jarvis searches with
-[ddgs](https://pypi.org/project/ddgs/), a free library that asks public search engines, with no key. It works in the
+[ddgs](https://pypi.org/project/ddgs/), a free library that asks public search engines, with no key. Jarvis
+uses all of them except Bing, Google and those that get their results from them (DuckDuckGo, Yahoo and Startpage). It works in the
 terminal and on the web page. Run `pip install -r requirements.txt` again to install it.
 
 - It searches without asking first, and shows the words it searched for and up to three sources. **The search words go to

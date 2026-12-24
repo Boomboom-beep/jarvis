@@ -443,16 +443,30 @@ def search_query(text, past, output=""):
     return one_line(lines[0].strip(" \"'") if lines else "", 200) or one_line(text, 200)
 
 
+def search_engines():
+    """Every ddgs engine except Bing, Google and those that get their results from them."""
+    from ddgs import __version__
+    if tuple(map(int, re.findall(r"\d+", __version__)[:3])) < (9, 11, 3):     # some older ones search everywhere instead
+        raise JarvisError("Web search needs a newer ddgs: pip install -r requirements.txt")
+    from ddgs.engines import ENGINES
+    names = [name for name, engine in ENGINES["text"].items()
+             if not {name, getattr(engine, "provider", name)} & {"bing", "google"}]
+    if not names:                       # ddgs would quietly use every engine instead
+        raise JarvisError("ddgs has no search engine left without Bing and Google.")
+    return ",".join(names)
+
+
 def web_search(query):
     """Results from the ddgs library, as (title, address, snippet)."""
     try:
         from ddgs import DDGS
     except ImportError:
         raise JarvisError("Web search needs ddgs: pip install -r requirements.txt") from None
+    engines = search_engines()
     results = []
     for attempt in (1, 2):              # the free search engines sometimes return nothing, or results without real links
         try:
-            found = DDGS(timeout=15).text(query, max_results=SEARCH_RESULTS)
+            found = DDGS(timeout=15).text(query, max_results=SEARCH_RESULTS, backend=engines)
         except Exception as e:
             if attempt == 2 and not results:
                 if str(e) == "No results found.":       # how ddgs reports an empty search
@@ -464,7 +478,7 @@ def web_search(query):
             result = (one_line(item.get("title"), 150),
                       address if address.startswith(("http://", "https://")) else "",
                       one_line(item.get("body"), 500))
-            if result not in results:
+            if any(result) and result not in results:
                 results.append(result)
         if any(address for _, address, _ in results):
             break
@@ -644,9 +658,10 @@ def search_answer(text, past, query=None):
     if not results:
         return "The search found nothing."
     pages = {}
-    if PAGES:                           # read the first two results in full; the snippets are the fallback
+    addresses = [address for _, address, _ in results if address][:2]
+    if PAGES and addresses:             # read the first two results in full; the snippets are the fallback
         try:
-            pages = read_pages([address for _, address, _ in results if address][:2], 6000)
+            pages = read_pages(addresses, 6000)
         except JarvisError as e:
             say(f"(Using search snippets only. {e})")
     listed = "\n\n".join(f"{title}\n{address}\n{pages.get(address, snippet)}" for title, address, snippet in results)

@@ -2,5 +2,5 @@ faster-whisper
 kokoro-onnx
 sounddevice
 numpy
-ddgs
+ddgs>=9.11.3
 playwright
