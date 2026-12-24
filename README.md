@@ -101,6 +101,7 @@ shown with **Run** and **Refuse** buttons (and **Stop all** when there are sever
 ```bash
 python jarvis.py                  # type, or press Enter on an empty line to talk
 python jarvis.py --speak          # answers are read aloud
+python jarvis.py --wake           # hands-free: say "hey Jarvis"
 python jarvis.py "my question"    # ask once and exit
 ```
 
@@ -112,6 +113,20 @@ python jarvis.py "my question"    # ask once and exit
 | `JARVIS_THINK` | off | `1` lets the model think before commands and chat: slower, possibly more accurate. |
 | `JARVIS_VOICE` | `bm_lewis` | Another Kokoro voice, such as `bm_george` or `af_heart`. |
 | `JARVIS_WHISPER_MODEL` | `base.en` | Speech recognition; `small` is more accurate, `base` handles other languages. |
+
+## Wake word
+
+Tick **Wake word** in the page, or type `/wake` in the terminal (or start with `--wake`). Then say "Hey Jarvis, what
+time is it?" in one go, or say "Hey Jarvis", wait for **Listening...**, and ask within 8 seconds. Answers are read
+aloud. Untick the box, or press Ctrl+C in the terminal, to turn it off.
+
+- The sound stays on this computer: faster-whisper checks what it hears and forgets anything not said to Jarvis.
+- Jarvis does not listen while it is thinking or talking.
+- Commands are never approved by voice. You still click **Run** or type `yes`.
+- A television or another person saying "hey Jarvis" also counts, and web searches need no approval.
+
+When answers are read aloud, the voice starts as soon as the first 5 words have arrived, and continues sentence by
+sentence.
 
 Answers are read by Kokoro's Lewis voice. The first one downloads it (about 350 MB), and the first spoken question
 downloads the speech recognition model (about 150 MB). Ctrl+C stops the voice. Jarvis remembers the conversation until you close it.

@@ -99,6 +99,9 @@ class Session:
         threading.Thread(target=self.turn, args=(text,), daemon=True).start()
         return True
 
+    def speech(self, text):
+        self.add("speech", text=text)        # the page fetches the sound if "Read aloud" is ticked
+
     def turn(self, text):
         try:
             self.add("answer", text=jarvis.ask_bot(text))
@@ -149,6 +152,8 @@ def stop_command():
 
 
 speech_lock = threading.Lock()        # the speech models are not used by two requests at once
+listen_lock = threading.Lock()        # separate, so listening does not wait for the voice
+wake = jarvis.Wake()
 
 
 def spoken_wav(text):
@@ -167,8 +172,8 @@ def spoken_wav(text):
     return out.getvalue()
 
 
-def heard(raw, rate):
-    """Text for a recording sent by the page as 32-bit float samples."""
+def samples(raw, rate):
+    """Audio sent by the page as 32-bit float samples, at the rate the speech model takes."""
     try:
         import numpy as np
     except ImportError:
@@ -176,13 +181,33 @@ def heard(raw, rate):
     if not 8000 <= rate <= 192000 or len(raw) % 4:
         raise jarvis.JarvisError("That recording could not be read.")
     audio = np.frombuffer(raw, dtype="<f4")
-    if not len(audio):
-        return ""
-    if rate != jarvis.SAMPLE_RATE:
+    if len(audio) and rate != jarvis.SAMPLE_RATE:
         length = int(len(audio) * jarvis.SAMPLE_RATE / rate)
         audio = np.interp(np.linspace(0, len(audio) - 1, length), np.arange(len(audio)), audio)
-    with speech_lock:
-        return jarvis.transcribe(audio.astype("float32"))
+    return audio.astype("float32")
+
+
+def heard(raw, rate):
+    """Text for a recording."""
+    audio = samples(raw, rate)
+    if not len(audio):
+        return ""
+    with listen_lock:
+        return jarvis.transcribe(audio)
+
+
+def woken(raw, rate, reset):
+    """The next block from the page's microphone, while the wake word is on."""
+    audio = samples(raw, rate)
+    with listen_lock:
+        if reset:
+            wake.reset()
+        try:
+            jarvis.load_whisper()
+            text = wake.feed(audio) if len(audio) else ""
+        except ImportError:
+            raise jarvis.JarvisError("Voice input is not set up. Run: pip install -r requirements.txt") from None
+        return {"text": text, "awake": wake.awake > 0}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -241,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             if url.path == "/api/listen":
                 return self.reply(200, {"text": heard(raw, int(parse_qs(url.query).get("rate", ["0"])[0]))})
+            if url.path == "/api/wake":
+                query = parse_qs(url.query)
+                return self.reply(200, woken(raw, int(query.get("rate", ["0"])[0]), "reset" in query))
             data = json.loads(raw or b"{}")
             if url.path == "/api/send":
                 text = str(data.get("text", "")).strip()
@@ -267,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
 def connect():
     """Point jarvis.py at the page instead of the terminal."""
     jarvis.say, jarvis.show_output, jarvis.ask_approval = session.say, session.show_output, session.ask_approval
-    jarvis.ask_search = session.ask_search
+    jarvis.ask_search, jarvis.speech = session.ask_search, session.speech
     # No keyboard for commands: they must not wait for typing in the terminal behind the page.
     jarvis.RUN_OPTIONS = {"stdin": subprocess.DEVNULL}
     if os.name == "nt":
