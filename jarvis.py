@@ -40,7 +40,7 @@ if "://" not in SERVER:
     SERVER = "http://" + SERVER
 THINK = os.environ.get("JARVIS_THINK", "").strip().lower() in ("1", "true", "yes", "on")
 MAX_TOKENS = 8192 if THINK else 2048       # longest reply; thinking needs far more room
-WHISPER_MODEL = os.environ.get("JARVIS_WHISPER_MODEL", "base.en")
+WHISPER_MODEL = os.environ.get("JARVIS_WHISPER_MODEL", "small.en")
 SAMPLE_RATE = 16000
 SLANG = os.environ.get("JARVIS_SLANG", "").strip().lower() not in ("0", "false", "no", "off")
 # Whisper writes in the style of the text it is told came before. Without this it turns "gonna" into "going to".
