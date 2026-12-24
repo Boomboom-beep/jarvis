@@ -4,21 +4,27 @@
     python train_voice.py train      fine-tune the speech model on them (pip install -r requirements-train.txt)
     python train_voice.py forget     go back to the ordinary speech model
 
+`train --dataset` also learns from a downloaded set of recordings, for example of British English.
+
 The trained model is only used if it makes fewer mistakes than the ordinary one on recordings it did not learn from.
 """
 import argparse
+import csv
 import random
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import wave
+import zipfile
 from pathlib import Path
 
 import jarvis
 
 CLIPS = jarvis.VOICE_DIR / "voice-clips"
 ENOUGH = 20                      # fewer recordings than this teach nothing worth having
+AUDIO = (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus")
 SENTENCES = """Hey Jarvis, what time is it?
 Hey Jarvis, what's the weather gonna be like tomorrow?
 I wanna know what's in my downloads folder.
@@ -76,10 +82,78 @@ def write_wav(path, audio):
         w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
 
 
-def read_wav(path):
-    import numpy as np
-    with wave.open(str(path), "rb") as w:
-        return np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("float32") / 32768
+def load(path):
+    """A recording in any usual format, as the speech model takes it."""
+    from faster_whisper.audio import decode_audio
+    return decode_audio(str(path), sampling_rate=jarvis.SAMPLE_RATE)
+
+
+def unpack(archive, folder):
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(folder)                       # zipfile keeps every file inside the folder
+    elif tarfile.is_tarfile(archive):
+        with tarfile.open(archive) as t:
+            t.extractall(folder, filter="data")        # refuses files that would land outside it
+    else:
+        raise jarvis.JarvisError(f"{archive} is not a folder, a .zip or a .tar.gz.")
+
+
+def dataset_clips(folder):
+    """(recording, what is said) for a downloaded dataset: listed in .tsv or .csv tables (Mozilla Common Voice,
+    OpenSLR and the like), or with a .txt of the same name next to each recording."""
+    recordings = [p for p in folder.rglob("*") if p.suffix.lower() in AUDIO]
+    names = {}
+    for path in recordings:
+        for key in (path.name, path.stem):
+            names[key] = None if key in names else path        # None: more than one file is called this
+    found = {}
+    tables = [p for p in folder.rglob("*") if p.suffix.lower() in (".tsv", ".csv")]
+    checked = {p.parent for p in tables if p.name == "validated.tsv"}       # Common Voice: skip the unchecked lists
+    for table in sorted(tables):
+        if table.parent in checked and table.name != "validated.tsv":
+            continue
+        with open(table, encoding="utf-8-sig", errors="replace", newline="") as f:
+            rows = (csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE) if table.suffix.lower() == ".tsv"
+                    else csv.reader(f, skipinitialspace=True))
+            column = None
+            for number, row in enumerate(rows):
+                if number == 0:
+                    heads = [cell.strip().lower() for cell in row]
+                    column = next((heads.index(h) for h in ("sentence", "text", "transcript", "transcription")
+                                   if h in heads), None)
+                    if column is not None:
+                        continue
+                for index, cell in enumerate(row):
+                    path = find_recording(table.parent, cell.strip(), names)
+                    if path:
+                        others = [c for i, c in enumerate(row) if i != index and " " in c.strip()]
+                        said = row[column] if column is not None and column < len(row) else max(others, key=len,
+                                                                                                default="")
+                        found[path] = said
+                        break
+    for path in recordings:
+        if path not in found and path.with_suffix(".txt").is_file():
+            found[path] = path.with_suffix(".txt").read_text(encoding="utf-8-sig", errors="replace")
+    clips = []
+    for path, said in sorted(found.items()):
+        said = " ".join(said.split())
+        if said:
+            clips.append((path, said.capitalize() if said.isupper() else said))    # or it learns to SHOUT
+    return clips
+
+
+def find_recording(folder, cell, names):
+    """The recording a table cell names, with or without its ending, or None."""
+    cell = cell.replace("\\", "/")
+    if not cell or len(cell.encode()) > 200 or "\0" in cell:
+        return None
+    for place in (folder, folder / "clips", folder / "wavs"):
+        for ending in ("",) + AUDIO:
+            path = place / (cell + ending)
+            if path.suffix.lower() in AUDIO and path.is_file():
+                return path
+    return names.get(Path(cell).name)
 
 
 def record(args):
@@ -125,7 +199,7 @@ def mistakes(folder, clips):
     model = WhisperModel(folder, device="cpu", compute_type="int8")
     wrong = 0
     for path, said in clips:
-        segments, _ = model.transcribe(read_wav(path), vad_filter=True, initial_prompt=jarvis.speech_hint())
+        segments, _ = model.transcribe(load(path), vad_filter=True, initial_prompt=jarvis.speech_hint())
         want, got = words(said), words(" ".join(s.text for s in segments))
         row = list(range(len(got) + 1))              # edit distance, in words
         for i, a in enumerate(want, 1):
@@ -150,7 +224,9 @@ def fine_tune(name, clips, epochs, device, folder):
         tokens = processor.tokenizer(said).input_ids
         if tokens[0] == model.config.decoder_start_token_id:
             tokens = tokens[1:]                      # the model adds it itself
-        data.append((read_wav(path), tokens))
+        if len(tokens) <= model.config.max_target_positions:
+            data.append((path, tokens))
+    unusable = set()                                 # damaged, silent or longer than the model hears at once
     optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=1e-5, weight_decay=0.01)
     model.train()
     noise = np.random.default_rng(0)
@@ -158,9 +234,20 @@ def fine_tune(name, clips, epochs, device, folder):
         random.Random(epoch).shuffle(data)
         total, batches = 0.0, 0
         for start in range(0, len(data), 4):
-            batch = data[start:start + 4]
-            # A little change in volume and some hiss each time, so it learns the voice, not the recording.
-            audio = [a * noise.uniform(0.7, 1.3) + noise.normal(0, 0.003, len(a)) for a, _ in batch]
+            batch, audio = [], []                    # read as needed: a dataset may not fit in memory
+            for path, tokens in data[start:start + 4]:
+                try:
+                    a = load(path)
+                except Exception:
+                    a = []
+                if not 0 < len(a) <= 30 * jarvis.SAMPLE_RATE:
+                    unusable.add(path)
+                    continue
+                batch.append((path, tokens))
+                # A little change in volume and some hiss each time, so it learns the voice, not the recording.
+                audio.append(a * noise.uniform(0.7, 1.3) + noise.normal(0, 0.003, len(a)))
+            if not batch:
+                continue
             features = processor.feature_extractor(audio, sampling_rate=jarvis.SAMPLE_RATE,
                                                    return_tensors="pt").input_features.to(device)
             longest = max(len(t) for _, t in batch)
@@ -171,7 +258,9 @@ def fine_tune(name, clips, epochs, device, folder):
             optimizer.step()
             optimizer.zero_grad()
             total, batches = total + loss.item(), batches + 1
-        print(f"  pass {epoch + 1} of {epochs}: loss {total / batches:.3f}")
+        print(f"  pass {epoch + 1} of {epochs}: loss {total / max(batches, 1):.3f}")
+    if unusable:
+        print(f"Left out {len(unusable)} recordings that could not be read or are over 30 seconds.")
     model.cpu().save_pretrained(folder)
     processor.tokenizer.save_pretrained(folder)
     processor.feature_extractor.save_pretrained(folder)
@@ -209,9 +298,30 @@ def train(args):
     test = clips[4::5]                                # never trained on
     learn = [clip for clip in clips if clip not in test]
     device = "cuda" if args.device == "auto" and torch.cuda.is_available() else args.device.replace("auto", "cpu")
-    print(f"Training {name} on {len(learn)} recordings ({len(test)} kept back to test it), using the {device}.")
-    with tempfile.TemporaryDirectory() as temp:
+    # Next to the model, not in /tmp, which is often too small for a dataset.
+    with tempfile.TemporaryDirectory(dir=jarvis.VOICE_DIR) as temp:
         trained, converted = str(Path(temp) / "trained"), str(Path(temp) / "converted")
+        extra = []
+        if args.dataset:
+            source = Path(args.dataset).expanduser()
+            if source.is_file():
+                print(f"Unpacking {source.name}...")
+                unpack(source, Path(temp) / "dataset")
+                source = Path(temp) / "dataset"
+            elif not source.is_dir():
+                return f"There is no {source}."
+            extra = dataset_clips(source)
+            if not extra:
+                return "Found no recordings with their text in that dataset (see README.md for what it may look like)."
+            print(f"Found {len(extra)} recordings in the dataset; using {min(len(extra), args.limit)} of them.")
+            random.Random(0).shuffle(extra)
+            extra = extra[:args.limit]
+        if device == "cpu" and len(learn) > 100:
+            print("On the processor this will take hours. A smaller --limit is quicker.")
+        print(f"Training {name} on {len(learn)} of your recordings" + (f" and {len(extra)} from the dataset" if extra else "")
+              + f", using the {device}. {len(test)} more of yours are kept back to test it.")
+        if extra:
+            learn = learn * max(1, len(extra) // (3 * len(learn))) + extra      # so yours are not drowned out
         try:
             fine_tune(f"openai/whisper-{name}", learn, args.epochs, device, trained)
         except torch.cuda.OutOfMemoryError:
@@ -243,6 +353,8 @@ def main(argv=None):
     sub = commands.add_parser("train", help="fine-tune the speech model on your recordings")
     sub.add_argument("--epochs", type=int, default=4, help="passes over the recordings (default 4)")
     sub.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    sub.add_argument("--dataset", help="also learn from a downloaded dataset: a folder, .zip or .tar.gz")
+    sub.add_argument("--limit", type=int, default=500, help="how many dataset recordings to use (default 500)")
     sub.set_defaults(run=train)
     commands.add_parser("forget", help="go back to the ordinary speech model").set_defaults(run=forget)
     args = ap.parse_args(argv)

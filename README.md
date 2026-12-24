@@ -150,6 +150,11 @@ python train_voice.py train
   recordings it did not learn from. With few recordings the gain may be small or none.
 - `python train_voice.py record --sentences mine.txt` records your own lines, for names and words it gets wrong.
 - Recordings and the model stay in `~/.cache/jarvis`; nothing is uploaded. Training downloads the starting model once.
+- `python train_voice.py train --dataset british.zip` also learns from a downloaded dataset (folder, `.zip` or
+  `.tar.gz`), such as British English recordings. It needs `.tsv`/`.csv` tables listing each recording and its text
+  (Mozilla Common Voice and OpenSLR are laid out this way), or a `.txt` of the same name beside each recording. It
+  uses 500 of them unless you set `--limit`. You still need your own 20 recordings, and only those decide whether the
+  new model is kept. Common Voice mixes accents, and Jarvis does not filter it by accent.
 - It uses an NVIDIA card if PyTorch finds one (stop llama-server first if it is full), otherwise the processor. On a slow
   processor it can take an hour or more.
 - `python train_voice.py forget` goes back to the ordinary model.
