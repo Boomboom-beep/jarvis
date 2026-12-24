@@ -19,6 +19,7 @@ import queue
 import re
 import secrets
 import shutil
+import signal
 import socket
 import socketserver
 import subprocess
@@ -918,13 +919,22 @@ class Keys:
             import termios
             import tty
             self.old = termios.tcgetattr(sys.stdin)
-            tty.setcbreak(sys.stdin.fileno())          # Ctrl+C still works as usual
+            tty.setcbreak(sys.stdin.fileno(), termios.TCSANOW)   # keeps an Esc pressed a moment ago; Ctrl+C still works
+            if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, self.killed)
         return self
 
     def __exit__(self, *error):
         if self.old:
             import termios
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.old)
+            if signal.getsignal(signal.SIGTERM) == self.killed:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+    def killed(self, number, frame):
+        """`kill` must not leave the terminal without echo."""
+        self.__exit__()
+        os.kill(os.getpid(), number)
 
     def escape(self):
         """Whether Esc was pressed. Arrow keys and the like, which also start with that code, do not count."""
@@ -949,11 +959,13 @@ WAKE_PHRASE = re.compile(rf"^\W*(?:hey|hi|okay|ok)\W+{re.escape(BOT)}\b[\s,.!?:;
 
 # Said on its own, this ends the conversation: "no thanks", "that's all", "goodbye", "never mind" and the like.
 DISMISS = re.compile(
-    r"^\W*(?:(?:ok|okay|no|nope|nah|alright|right|great|cool|perfect|thanks|thank you|cheers)\W+)*"
-    r"(?:no|nope|nah|thanks|thank you|cheers|that(?:'s| is| will be|'ll be) (?:all|it|enough|everything)|"
-    r"nothing(?: else)?|never ?mind|stop(?: listening)?|good ?bye|bye|see you(?: later)?|i(?:'m| am) (?:good|done|fine)|"
-    r"we(?:'re| are) done|go to sleep|cancel|shut up|be quiet)"
-    rf"(?:\W+(?:thanks|thank you|{re.escape(BOT)}|for now|then|cheers|bye))*\W*$", re.I)
+    r"^\W*(?:(?:ok|okay|no|nope|nah|alright|right|great|cool|perfect|thanks(?: a lot)?|thank you(?: (?:so|very) much)?|"
+    r"cheers)\W+)*"
+    r"(?:no|nope|nah|thanks(?: a lot)?|thank you(?: (?:so|very) much)?|cheers|no more(?: questions)?|"
+    r"that(?:'s| is| will be|'ll be) (?:all(?: i need(?:ed)?)?|it|enough|everything)|"
+    r"nothing(?: else)?|never ?mind|stop(?: listening| talking)?|good ?bye|bye|see you(?: later)?|i(?:'m| am) (?:good|done|fine|all set)|"
+    r"we(?:'re| are) (?:done|good)|go to sleep|cancel|shut up|be quiet)"
+    rf"(?:\W+(?:thanks|thank you|{re.escape(BOT)}|for now|for today|then|cheers|bye))*\W*$", re.I)
 
 
 def talking(window, newest):
@@ -1105,7 +1117,7 @@ class Voice:
         self.texts, self.sounds = queue.Queue(), queue.Queue()
         self.stopped, self.done, self.closed = threading.Event(), threading.Event(), threading.Event()
         self.started, self.interrupted = False, False
-        self.shown, self.later, self.keys, self.watcher = "", [], None, None
+        self.said, self.shown, self.later, self.keys, self.watcher = "", "", [], None, None
         self.player = threading.Thread(target=self.play, daemon=True)
         self.player.start()
         threading.Thread(target=self.make, daemon=True).start()
@@ -1114,9 +1126,17 @@ class Voice:
         if not self.started:                  # from here on there is nothing left to approve, so keys can be watched
             self.started = True
             self.keys = Keys().__enter__()
+            if self.keys.escape():            # pressed while he was still thinking
+                self.interrupted = True
+                self.stop()
             self.watcher = threading.Thread(target=self.watch, daemon=True)
             self.watcher.start()
-        self.texts.put(text)
+        self.said += text
+        if self.interrupted:                  # stopped with Esc: show the rest as it arrives
+            self.player.join(1)
+            self.show(self.said[len(self.shown):])
+        else:
+            self.texts.put(text)
 
     def watch(self):
         while not self.closed.wait(0.05):
@@ -1151,6 +1171,8 @@ class Voice:
                     self.show(text)
                     continue
                 sd.play(samples, rate)
+                if self.stopped.is_set():             # Esc came while the sound was starting
+                    sd.stop()
                 self.pace(text, len(samples) / rate)
                 sd.wait()
         except (ImportError, OSError) as e:       # OSError: the PortAudio library is missing
