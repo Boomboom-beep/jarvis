@@ -196,12 +196,14 @@ def heard(raw, rate):
         return jarvis.transcribe(audio)
 
 
-def woken(raw, rate, reset):
+def woken(raw, rate, reset, follow=False):
     """The next block from the page's microphone, while the wake word is on."""
     audio = samples(raw, rate)
     with listen_lock:
         if reset:
             wake.reset()
+            if follow:                          # just answered: no "hey Jarvis" needed
+                wake.awake = float(jarvis.WAKE_WAIT)
         try:
             jarvis.load_whisper()
             text = wake.feed(audio) if len(audio) else ""
@@ -268,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"text": heard(raw, int(parse_qs(url.query).get("rate", ["0"])[0]))})
             if url.path == "/api/wake":
                 query = parse_qs(url.query)
-                return self.reply(200, woken(raw, int(query.get("rate", ["0"])[0]), "reset" in query))
+                return self.reply(200, woken(raw, int(query.get("rate", ["0"])[0]), "reset" in query, "follow" in query))
             data = json.loads(raw or b"{}")
             if url.path == "/api/send":
                 text = str(data.get("text", "")).strip()
