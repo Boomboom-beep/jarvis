@@ -112,7 +112,7 @@ python jarvis.py "my question"    # ask once and exit
 | `JARVIS_PAGES` | on | `off` stops Jarvis opening web pages. |
 | `JARVIS_THINK` | off | `1` lets the model think before commands and chat: slower, possibly more accurate. |
 | `JARVIS_VOICE` | `bm_lewis` | Another Kokoro voice, such as `bm_george` or `af_heart`. |
-| `JARVIS_WHISPER_MODEL` | `base.en` | Speech recognition; `small` is more accurate, `base` handles other languages. |
+| `JARVIS_WHISPER_MODEL` | `small.en` | Speech recognition; `base.en` is faster but gets more words wrong, `small` handles other languages. |
 | `JARVIS_SLANG` | on | `off` writes "gonna" as "going to". |
 
 ## Wake word
@@ -151,11 +151,11 @@ python train_voice.py train
 - `python train_voice.py record --sentences mine.txt` records your own lines, for names and words it gets wrong.
 - Recordings and the model stay in `~/.cache/jarvis`; nothing is uploaded. Training downloads the starting model once.
 - It uses an NVIDIA card if PyTorch finds one (stop llama-server first if it is full), otherwise the processor. On a slow
-  processor it can take 15 minutes or more.
+  processor it can take an hour or more.
 - `python train_voice.py forget` goes back to the ordinary model.
 
 Answers are read by Kokoro's Lewis voice. The first one downloads it (about 350 MB), and the first spoken question
-downloads the speech recognition model (about 150 MB). Esc stops the voice; Ctrl+C quits Jarvis. Jarvis remembers the conversation until you close it.
+downloads the speech recognition model (about 500 MB). Esc stops the voice; Ctrl+C quits Jarvis. Jarvis remembers the conversation until you close it.
 
 Thinking is switched off in each request unless `JARVIS_THINK=1`. Any `<think>` text that still arrives is removed
 before Jarvis reads commands, steps or answers. The model is whatever `llama-server` loaded.

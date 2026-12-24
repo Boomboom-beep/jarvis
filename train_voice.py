@@ -177,6 +177,22 @@ def fine_tune(name, clips, epochs, device, folder):
     processor.feature_extractor.save_pretrained(folder)
 
 
+def spare(suffix):
+    return jarvis.MY_VOICE.with_name(f"my-voice.{suffix}")
+
+
+def install(model):
+    """Put a newly trained model in place. The one in use is only removed once the new one is complete."""
+    new, old = spare("new"), spare("old")
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.move(model, new)                  # may be a slow copy, so nothing else is touched yet
+    if jarvis.MY_VOICE.exists():
+        shutil.rmtree(old, ignore_errors=True)
+        jarvis.MY_VOICE.rename(old)
+    new.rename(jarvis.MY_VOICE)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def train(args):
     name = jarvis.WHISPER_MODEL
     if not re.fullmatch(r"(tiny|base|small|medium)(\.en)?", name):
@@ -208,13 +224,13 @@ def train(args):
         print(f"Wrong words on the recordings kept back, out of {total}: {before} before, {after} after.")
         if after >= before:
             return "No better than before, so nothing was changed. More recordings may help."
-        shutil.rmtree(jarvis.MY_VOICE, ignore_errors=True)
-        shutil.move(converted, jarvis.MY_VOICE)
+        install(converted)
     print("Done. Jarvis uses your voice model from the next start.")
 
 
 def forget(args):
-    shutil.rmtree(jarvis.MY_VOICE, ignore_errors=True)
+    for folder in (jarvis.MY_VOICE, spare("new"), spare("old")):
+        shutil.rmtree(folder, ignore_errors=True)
     print(f"Using the ordinary speech model again. Your recordings are still in {CLIPS}")
 
 

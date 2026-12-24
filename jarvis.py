@@ -40,7 +40,7 @@ if "://" not in SERVER:
     SERVER = "http://" + SERVER
 THINK = os.environ.get("JARVIS_THINK", "").strip().lower() in ("1", "true", "yes", "on")
 MAX_TOKENS = 8192 if THINK else 2048       # longest reply; thinking needs far more room
-WHISPER_MODEL = os.environ.get("JARVIS_WHISPER_MODEL", "base.en")
+WHISPER_MODEL = os.environ.get("JARVIS_WHISPER_MODEL", "small.en")
 SAMPLE_RATE = 16000
 SLANG = os.environ.get("JARVIS_SLANG", "").strip().lower() not in ("0", "false", "no", "off")
 # Whisper writes in the style of the text it is told came before. Without this it turns "gonna" into "going to".
@@ -916,10 +916,17 @@ def load_whisper():
     except ImportError:
         raise JarvisError("Voice input needs faster-whisper: pip install -r requirements.txt") from None
     if _whisper is None:
-        mine = (MY_VOICE / "model.bin").is_file()
-        print("Loading the speech model trained on your voice..." if mine
-              else f"Loading the speech model '{WHISPER_MODEL}'...")
-        _whisper = WhisperModel(str(MY_VOICE) if mine else WHISPER_MODEL, device="cpu", compute_type="int8")
+        # The second folder is the previous model, left behind if installing a new one was interrupted.
+        for folder in (MY_VOICE, MY_VOICE.with_name("my-voice.old")):
+            if (folder / "model.bin").is_file():
+                print("Loading the speech model trained on your voice...")
+                try:
+                    _whisper = WhisperModel(str(folder), device="cpu", compute_type="int8")
+                    return _whisper
+                except Exception as e:
+                    print(f"(Could not load it: {one_line(e, 200)}. To remove it: python train_voice.py forget)")
+        print(f"Loading the speech model '{WHISPER_MODEL}'...")
+        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
     return _whisper
 
 
