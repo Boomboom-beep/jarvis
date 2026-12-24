@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import wave
 import zipfile
+import zlib
 from pathlib import Path
 
 import jarvis
@@ -89,14 +90,18 @@ def load(path):
 
 
 def unpack(archive, folder):
-    if zipfile.is_zipfile(archive):
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(folder)                       # zipfile keeps every file inside the folder
-    elif tarfile.is_tarfile(archive):
-        with tarfile.open(archive) as t:
-            t.extractall(folder, filter="data")        # refuses files that would land outside it
-    else:
-        raise jarvis.JarvisError(f"{archive} is not a folder, a .zip or a .tar.gz.")
+    try:
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(folder)                   # zipfile keeps every file inside the folder
+        elif tarfile.is_tarfile(archive):
+            with tarfile.open(archive) as t:
+                t.extractall(folder, filter="data")    # refuses files that would land outside it
+        else:
+            raise jarvis.JarvisError(f"{archive} is not a folder, a .zip or a .tar.gz, or is not fully downloaded.")
+    except (EOFError, OSError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, zlib.error) as e:
+        # EOFError, a half-downloaded .tar.gz, would otherwise look like Ctrl+D and end without a word
+        raise jarvis.JarvisError(f"Cannot unpack {archive.name}: {e}") from None
 
 
 def dataset_clips(folder):
@@ -107,31 +112,22 @@ def dataset_clips(folder):
     for path in recordings:
         for key in (path.name, path.stem):
             names[key] = None if key in names else path        # None: more than one file is called this
-    found = {}
+    found = {}                                 # recording -> (whether a text column named it, the text or None)
     tables = [p for p in folder.rglob("*") if p.suffix.lower() in (".tsv", ".csv")]
     checked = {p.parent for p in tables if p.name == "validated.tsv"}       # Common Voice: skip the unchecked lists
     for table in sorted(tables):
         if table.parent in checked and table.name != "validated.tsv":
             continue
-        with open(table, encoding="utf-8-sig", errors="replace", newline="") as f:
-            rows = (csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE) if table.suffix.lower() == ".tsv"
-                    else csv.reader(f, skipinitialspace=True))
-            column = None
-            for number, row in enumerate(rows):
-                if number == 0:
-                    heads = [cell.strip().lower() for cell in row]
-                    column = next((heads.index(h) for h in ("sentence", "text", "transcript", "transcription")
-                                   if h in heads), None)
-                    if column is not None:
-                        continue
-                for index, cell in enumerate(row):
-                    path = find_recording(table.parent, cell.strip(), names)
-                    if path:
-                        others = [c for i, c in enumerate(row) if i != index and " " in c.strip()]
-                        said = row[column] if column is not None and column < len(row) else max(others, key=len,
-                                                                                                default="")
-                        found[path] = said
-                        break
+        try:
+            for path, named, said in table_rows(table, names):
+                old = found.get(path)
+                if old is None or named > old[0]:
+                    found[path] = named, said
+                elif named == old[0] and said != old[1]:
+                    found[path] = named, None          # the tables disagree: leave it out rather than guess
+        except csv.Error as e:
+            raise jarvis.JarvisError(f"Cannot read {table.name}: {e}") from None
+    found = {path: said for path, (_, said) in found.items() if said is not None}
     for path in recordings:
         if path not in found and path.with_suffix(".txt").is_file():
             found[path] = path.with_suffix(".txt").read_text(encoding="utf-8-sig", errors="replace")
@@ -143,12 +139,43 @@ def dataset_clips(folder):
     return clips
 
 
+def table_rows(table, names):
+    """(recording, whether the text came from a column named for it, text) for each row that has both."""
+    with open(table, encoding="utf-8-sig", errors="replace", newline="") as f:
+        rows = (csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE) if table.suffix.lower() == ".tsv"
+                else csv.reader(f, skipinitialspace=True))
+        column = file = None
+        for number, row in enumerate(rows):
+            if number == 0:
+                heads = [cell.strip().lower() for cell in row]
+                column = next((heads.index(h) for h in ("sentence", "text", "transcript", "transcription")
+                               if h in heads), None)
+                file = next((heads.index(h) for h in ("path", "file", "filename", "file_name", "audio", "wav")
+                             if h in heads), None)
+                if column is not None or file is not None:
+                    continue
+            # The column named for files, or else cells with an audio ending first: a number in another column
+            # must not be taken for a recording called that.
+            cells = ([file] if file is not None and file < len(row) else
+                     sorted(range(len(row)), key=lambda i: Path(row[i].strip()).suffix.lower() not in AUDIO))
+            for index in cells:
+                path = find_recording(table.parent, row[index].strip(), names)
+                if path:
+                    named = column is not None and column < len(row)
+                    others = [c for i, c in enumerate(row) if i != index and " " in c.strip()]
+                    said = row[column] if named else max(others, key=len, default="")
+                    if said.strip() and "\n" not in said.strip():    # a line break: a stray quote took in more rows
+                        yield path, named, said
+                    break
+
+
 def find_recording(folder, cell, names):
     """The recording a table cell names, with or without its ending, or None."""
     cell = cell.replace("\\", "/")
     if not cell or len(cell.encode()) > 200 or "\0" in cell:
         return None
-    for place in (folder, folder / "clips", folder / "wavs"):
+    inside = not Path(cell).anchor and ".." not in Path(cell).parts     # a table must not name files elsewhere
+    for place in (folder, folder / "clips", folder / "wavs") if inside else ():
         for ending in ("",) + AUDIO:
             path = place / (cell + ending)
             if path.suffix.lower() in AUDIO and path.is_file():
@@ -295,6 +322,10 @@ def train(args):
         from ctranslate2.converters import TransformersConverter
     except ImportError as e:
         return f"Training needs more packages: {e}. Run: pip install -r requirements-train.txt"
+    try:
+        load(clips[0][0])                             # or every recording would be silently left out
+    except Exception as e:
+        return f"Cannot read your recordings: {e}. Run: pip install -r requirements.txt"
     test = clips[4::5]                                # never trained on
     learn = [clip for clip in clips if clip not in test]
     device = "cuda" if args.device == "auto" and torch.cuda.is_available() else args.device.replace("auto", "cpu")
@@ -316,7 +347,7 @@ def train(args):
             print(f"Found {len(extra)} recordings in the dataset; using {min(len(extra), args.limit)} of them.")
             random.Random(0).shuffle(extra)
             extra = extra[:args.limit]
-        if device == "cpu" and len(learn) > 100:
+        if device == "cpu" and len(learn) + len(extra) > 100:
             print("On the processor this will take hours. A smaller --limit is quicker.")
         print(f"Training {name} on {len(learn)} of your recordings" + (f" and {len(extra)} from the dataset" if extra else "")
               + f", using the {device}. {len(test)} more of yours are kept back to test it.")
@@ -344,6 +375,12 @@ def forget(args):
     print(f"Using the ordinary speech model again. Your recordings are still in {CLIPS}")
 
 
+def positive(text):
+    if int(text) < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return int(text)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Teach Jarvis's speech recognition your voice.")
     commands = ap.add_subparsers(required=True)
@@ -354,7 +391,7 @@ def main(argv=None):
     sub.add_argument("--epochs", type=int, default=4, help="passes over the recordings (default 4)")
     sub.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     sub.add_argument("--dataset", help="also learn from a downloaded dataset: a folder, .zip or .tar.gz")
-    sub.add_argument("--limit", type=int, default=500, help="how many dataset recordings to use (default 500)")
+    sub.add_argument("--limit", type=positive, default=500, help="how many dataset recordings to use (default 500)")
     sub.set_defaults(run=train)
     commands.add_parser("forget", help="go back to the ordinary speech model").set_defaults(run=forget)
     args = ap.parse_args(argv)
