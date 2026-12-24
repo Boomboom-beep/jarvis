@@ -1,4 +1,5 @@
 faster-whisper
+av<19                  # newer versions break faster-whisper's reading of audio files
 kokoro-onnx
 sounddevice
 numpy
