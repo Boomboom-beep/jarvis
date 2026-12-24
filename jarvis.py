@@ -443,16 +443,27 @@ def search_query(text, past, output=""):
     return one_line(lines[0].strip(" \"'") if lines else "", 200) or one_line(text, 200)
 
 
+def search_engines():
+    """Every ddgs engine except Bing, Google and those that get their results from them."""
+    from ddgs.engines import ENGINES
+    names = [name for name, engine in ENGINES["text"].items()
+             if not {name, getattr(engine, "provider", name)} & {"bing", "google"}]
+    if not names:                       # ddgs would quietly use every engine instead
+        raise JarvisError("ddgs has no search engine left without Bing and Google.")
+    return ",".join(names)
+
+
 def web_search(query):
     """Results from the ddgs library, as (title, address, snippet)."""
     try:
         from ddgs import DDGS
     except ImportError:
         raise JarvisError("Web search needs ddgs: pip install -r requirements.txt") from None
+    engines = search_engines()
     results = []
     for attempt in (1, 2):              # the free search engines sometimes return nothing, or results without real links
         try:
-            found = DDGS(timeout=15).text(query, max_results=SEARCH_RESULTS)
+            found = DDGS(timeout=15).text(query, max_results=SEARCH_RESULTS, backend=engines)
         except Exception as e:
             if attempt == 2 and not results:
                 if str(e) == "No results found.":       # how ddgs reports an empty search
