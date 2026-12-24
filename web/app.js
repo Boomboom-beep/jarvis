@@ -13,7 +13,7 @@ const key = sessionStorage.getItem("key") || "";
 let next = 0, epoch = 0, busy = false, output = null, live = false, problem = "";
 let player = null, recording = null, transcribing = false;
 let listener = null, awake = false, speaking = 0, voiceRun = 0, making = Promise.resolve(), playing = Promise.resolve();
-let reply = null, follow = false;
+let reply = null, follow = false, muted = false;   // muted: Esc silences the rest of this answer
 const unfinished = new Set();                        // answers still being revealed
 
 async function api(path, body, type = "application/json") {
@@ -76,9 +76,10 @@ function approval(event) {
 
 function show(event) {
   if (event.type !== "output") output = null;
-  if (event.type === "user") add(element("div", "message user", event.text));
+  if (event.type === "user") { muted = false; add(element("div", "message user", event.text)); }
   else if (event.type === "note") add(element("div", "message note", event.text));
   else if (event.type === "error") {
+    follow = false;
     if (reply) { finishReply(reply); reply = null; }
     add(element("div", "message error", event.text));
   } else if (event.type === "answer") {
@@ -89,7 +90,8 @@ function show(event) {
       playing.then(() => finishReply(spoken));
     } else add(element("div", "message answer", event.text));
   } else if (event.type === "speech") {
-    if (!live || !$("aloud").checked) return;
+    if (muted && reply) { reply.all += event.text; setText(reply, reply.all); }
+    if (!live || muted || !$("aloud").checked) return;
     if (!reply) {
       reply = { node: element("div", "message answer"), all: "" };
       unfinished.add(reply);
@@ -248,7 +250,7 @@ function speak(text, answer) {
 $("aloud").addEventListener("change", () => { if (!$("aloud").checked) stopSpeaking(); });
 
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") { stopSpeaking(); refresh(); }
+  if (event.key === "Escape") { muted = true; stopSpeaking(); refresh(); }
 });
 
 // ---- voice in: raw samples go to web.py, which runs faster-whisper
