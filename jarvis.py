@@ -168,6 +168,17 @@ def show_output(line):
     print(line, end="")
 
 
+def forget_typing():
+    """Lines typed before a question was shown must not answer it."""
+    if os.name == "nt":
+        import msvcrt
+        while msvcrt.kbhit():
+            msvcrt.getwch()
+    else:
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
 def ask_approval(command):
     """Show the command and return what was typed, or None when nobody can be asked."""
     if _web_used:
@@ -177,6 +188,7 @@ def ask_approval(command):
     if not sys.stdin.isatty():
         return None
     choices = '"stop" to cancel the rest, anything else to skip' if _several else "anything else to refuse"
+    forget_typing()
     return input(f'Approve? Type "yes" to run, {choices}: ')
 
 
@@ -186,6 +198,7 @@ def ask_search(query):
     print("What it finds may be used by a later command in this request.")
     if not sys.stdin.isatty():
         return None
+    forget_typing()
     return input('Send it? Type "yes" to search, "stop" to cancel the rest, anything else to skip: ')
 
 
@@ -959,10 +972,10 @@ def wait_for_request(wake):
 def wake_chat():
     """Hands-free: each "hey Jarvis" request is answered aloud. Ctrl+C goes back to typing. Commands are still only
     approved at the keyboard."""
-    load_whisper()
     wake = Wake()
-    print(f'Wake word on: say "Hey {BOT}". Press Ctrl+C to turn it off.')
     try:
+        load_whisper()                       # the first time, this downloads the model
+        print(f'Wake word on: say "Hey {BOT}". Press Ctrl+C to turn it off.')
         while True:
             request = wait_for_request(wake)
             print(f"You said: {request}")

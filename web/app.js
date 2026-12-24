@@ -255,11 +255,18 @@ function deaf() {                                    // not while Jarvis is work
   return busy || speaking > 0 || !!recording || transcribing;
 }
 
+let wakeRun = 0;                                     // changes whenever the box does
+
 async function startListening() {
+  const run = ++wakeRun;
   let waiting = [], sending = false, fresh = true;
+  // Load the speech model before the microphone opens, so nothing said during a slow first load is acted on later.
+  await api("/api/wake?rate=16000&reset=1", new Blob([]), "application/octet-stream");
+  if (run !== wakeRun) return;
   const mine = await openMic(async chunk => {
     if (deaf()) { waiting = []; fresh = true; awake = false; return; }
     waiting.push(chunk);
+    if (waiting.length > 350) waiting.shift();       // keep about 30 seconds while web.py is busy
     if (sending || waiting.length < 3) return;       // about a quarter of a second
     sending = true;
     const blocks = waiting, reset = fresh;
@@ -281,10 +288,12 @@ async function startListening() {
     }
     sending = false;
   });
+  if (run !== wakeRun) return closeMic(mine);        // unticked, or ticked again, while the microphone was starting
   listener = mine;
 }
 
 async function stopListening() {
+  wakeRun++;
   const mic = listener;
   listener = null;
   awake = false;
