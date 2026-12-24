@@ -444,13 +444,14 @@ def search_query(text, past, output=""):
 
 
 def search_engines():
-    """Every ddgs engine except Bing, Google and those that get their results from them."""
+    """Every ddgs engine except Bing, Google and those that get their results from them. DuckDuckGo is the one exception:
+    much of what it returns comes from Bing, but it was asked for."""
     from ddgs import __version__
     if tuple(map(int, re.findall(r"\d+", __version__)[:3])) < (9, 11, 3):     # some older ones search everywhere instead
         raise JarvisError("Web search needs a newer ddgs: pip install -r requirements.txt")
     from ddgs.engines import ENGINES
     names = [name for name, engine in ENGINES["text"].items()
-             if not {name, getattr(engine, "provider", name)} & {"bing", "google"}]
+             if name == "duckduckgo" or not {name, getattr(engine, "provider", name)} & {"bing", "google"}]
     if not names:                       # ddgs would quietly use every engine instead
         raise JarvisError("ddgs has no search engine left without Bing and Google.")
     return ",".join(names)
