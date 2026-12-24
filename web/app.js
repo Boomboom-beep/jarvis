@@ -12,6 +12,7 @@ const key = sessionStorage.getItem("key") || "";
 
 let next = 0, epoch = 0, busy = false, output = null, live = false, problem = "";
 let player = null, recording = null, transcribing = false;
+let listener = null, awake = false, speaking = 0, voiceRun = 0, making = Promise.resolve(), playing = Promise.resolve();
 
 async function api(path, body, type = "application/json") {
   const options = { headers: { "X-Jarvis-Key": key } };
@@ -78,6 +79,7 @@ function show(event) {
   else if (event.type === "error") add(element("div", "message error", event.text));
   else if (event.type === "answer") {
     add(element("div", "message answer", event.text));
+  } else if (event.type === "speech") {
     if (live && $("aloud").checked) speak(event.text);
   } else if (event.type === "approval") approval(event);
   else if (event.type === "decision") {
@@ -98,7 +100,8 @@ function refresh() {
   const waiting = log.querySelector(".approval:not(.done)");
   status.textContent = problem || (recording ? "Listening. Press Mic again when you are done."
     : transcribing ? "Writing down what you said..."
-    : waiting ? "Waiting for your answer above." : busy ? "Thinking..." : "");
+    : waiting ? "Waiting for your answer above." : busy ? "Thinking..."
+    : !listener || speaking ? "" : awake ? "Listening..." : `Say "Hey ${$("name").textContent}".`);
   if (busy && !waiting && !problem) {
     status.append(button("Stop command", "", () => api("/api/stop", {}).catch(fail)));
   }
@@ -167,41 +170,61 @@ $("new").addEventListener("click", () => { problem = ""; stopSpeaking(); api("/a
 
 // ---- voice out: web.py makes the sound with the same Kokoro voice
 function stopSpeaking() {
+  voiceRun++;                                        // drops whatever is still queued
+  speaking = 0;
+  making = playing = Promise.resolve();
   if (player) { player.pause(); URL.revokeObjectURL(player.src); player = null; }
 }
-async function speak(text) {
-  stopSpeaking();
-  try {
-    const sound = await (await api("/api/speak", { text })).blob();
-    if (!sound.size || !$("aloud").checked) return;
-    stopSpeaking();
-    player = new Audio(URL.createObjectURL(sound));
-    await player.play();
-  } catch (error) {
-    if (error.name !== "AbortError") fail(error);
-  }
+// Pieces of an answer arrive one by one. Each is made while the one before it plays.
+function speak(text) {
+  const run = voiceRun;
+  speaking++;
+  const sound = making.then(async () => run === voiceRun ? (await api("/api/speak", { text })).blob() : null);
+  making = sound.catch(() => {});
+  playing = playing.then(async () => {
+    const blob = await sound;
+    if (run !== voiceRun || !blob || !blob.size) return;
+    player = new Audio(URL.createObjectURL(blob));
+    const current = player;
+    await new Promise((done, broken) => {
+      current.onended = current.onpause = done;
+      current.onerror = () => broken(new Error("The sound could not be played."));
+      current.play().catch(broken);
+    });
+    URL.revokeObjectURL(current.src);
+  }).catch(error => { if (run === voiceRun && error.name !== "AbortError") fail(error); })
+    .finally(() => { if (run === voiceRun) { speaking--; refresh(); } });
 }
 $("aloud").addEventListener("change", () => { if (!$("aloud").checked) stopSpeaking(); });
 
 // ---- voice in: raw samples go to web.py, which runs faster-whisper
-async function startRecording() {
+async function openMic(hear) {
   if (!navigator.mediaDevices) throw new Error("This browser does not allow the microphone here.");
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const context = new AudioContext();
   const source = context.createMediaStreamSource(stream);
   const tap = context.createScriptProcessor(4096, 1, 1);
-  const chunks = [];
-  tap.onaudioprocess = event => chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+  tap.onaudioprocess = event => hear(new Float32Array(event.inputBuffer.getChannelData(0)));
   source.connect(tap);
   tap.connect(context.destination);
-  recording = { stream, context, chunks };
+  return { stream, context, tap };
+}
+
+async function closeMic({ stream, context, tap }) {
+  tap.onaudioprocess = null;
+  stream.getTracks().forEach(track => track.stop());
+  await context.close();
+}
+
+async function startRecording() {
+  const chunks = [];
+  recording = { ...await openMic(chunk => chunks.push(chunk)), chunks };
 }
 
 async function stopRecording() {
-  const { stream, context, chunks } = recording;
+  const mic = recording, { context, chunks } = mic;
   recording = null;
-  stream.getTracks().forEach(track => track.stop());
-  await context.close();
+  await closeMic(mic);
   transcribing = true;
   refresh();
   try {
@@ -224,6 +247,70 @@ $("mic").addEventListener("click", async () => {
     problem = error.message;
   }
   $("mic").classList.toggle("recording", !!recording);
+  refresh();
+});
+
+// ---- wake word: while it is on, web.py hears the microphone and waits for "hey Jarvis"
+function deaf() {                                    // not while Jarvis is working or talking
+  return busy || speaking > 0 || !!recording || transcribing;
+}
+
+let wakeRun = 0;                                     // changes whenever the box does
+
+async function startListening() {
+  const run = ++wakeRun;
+  let waiting = [], sending = false, fresh = true;
+  // Load the speech model before the microphone opens, so nothing said during a slow first load is acted on later.
+  await api("/api/wake?rate=16000&reset=1", new Blob([]), "application/octet-stream");
+  if (run !== wakeRun) return;
+  const mine = await openMic(async chunk => {
+    if (deaf()) { waiting = []; fresh = true; awake = false; return; }
+    waiting.push(chunk);
+    if (waiting.length > 350) waiting.shift();       // keep about 30 seconds while web.py is busy
+    if (sending || waiting.length < 3) return;       // about a quarter of a second
+    sending = true;
+    const blocks = waiting, reset = fresh;
+    waiting = []; fresh = false;
+    try {
+      const path = `/api/wake?rate=${mine.context.sampleRate}${reset ? "&reset=1" : ""}`;
+      const heard = await (await api(path, new Blob(blocks), "application/octet-stream")).json();
+      if (listener === mine && !deaf()) {
+        awake = heard.awake;
+        if (heard.text) {
+          $("aloud").checked = true;
+          busy = true;                               // stops listening until the answer is in
+          if (!await send(heard.text)) busy = false;
+        }
+        refresh();
+      }
+    } catch (error) {
+      if (listener === mine) { $("wake").checked = false; await stopListening(); fail(error); }
+    }
+    sending = false;
+  });
+  if (run !== wakeRun) return closeMic(mine);        // unticked, or ticked again, while the microphone was starting
+  listener = mine;
+}
+
+async function stopListening() {
+  wakeRun++;
+  const mic = listener;
+  listener = null;
+  awake = false;
+  if (mic) await closeMic(mic);
+}
+
+$("wake").addEventListener("change", async () => {
+  problem = "";
+  try {
+    if ($("wake").checked) {
+      $("aloud").checked = true;                     // hands-free answers are spoken
+      await startListening();
+    } else await stopListening();
+  } catch (error) {
+    $("wake").checked = false;
+    problem = error.message;
+  }
   refresh();
 });
 
