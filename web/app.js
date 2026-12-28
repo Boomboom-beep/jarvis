@@ -164,11 +164,45 @@ async function send(text) {
   }
 }
 
+// ---- pictures: chosen or pasted, then sent with the question
+let picture = null;
+function choose(file) {
+  picture = file;
+  $("chosen").hidden = !file;
+  $("chosen").querySelector("span").textContent = file ? `Picture: ${file.name}` : "";
+  $("file").value = "";                              // so the same file can be chosen again
+  box.focus();
+}
+$("picture").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", () => choose($("file").files[0] || null));
+$("drop").addEventListener("click", () => choose(null));
+box.addEventListener("paste", event => {
+  const file = [...event.clipboardData.files].find(f => f.type.startsWith("image/"));
+  // Text copied from a word processor or spreadsheet also carries a picture of itself: paste the text.
+  if (file && !event.clipboardData.getData("text/plain")) { event.preventDefault(); choose(file); }
+});
+
+async function sendPicture(file, text) {
+  problem = "";
+  stopSpeaking();
+  try {
+    await api("/api/look", new Blob([JSON.stringify({ name: file.name, text }) + "\n", file]), "application/octet-stream");
+    return true;
+  } catch (error) {
+    fail(error);
+    return false;
+  }
+}
+
 $("form").addEventListener("submit", async event => {
   event.preventDefault();
-  const text = box.value.trim();
-  if (!text || $("send").disabled) return;
-  if (await send(text)) { box.value = ""; grow(); }
+  const text = box.value.trim(), file = picture;
+  if (!(text || file) || $("send").disabled) return;
+  if (await (file ? sendPicture(file, text) : send(text))) {
+    box.value = "";
+    grow();
+    if (file) choose(null);
+  }
 });
 
 function grow() {
@@ -183,7 +217,7 @@ box.addEventListener("keydown", event => {
   }
 });
 
-$("new").addEventListener("click", () => { problem = ""; stopSpeaking(); api("/api/new", {}).catch(fail); });
+$("new").addEventListener("click", () => { problem = ""; stopSpeaking(); choose(null); api("/api/new", {}).catch(fail); });
 
 // ---- voice out: web.py makes the sound with the same Kokoro voice
 function stopSpeaking() {

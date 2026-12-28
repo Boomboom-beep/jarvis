@@ -25,7 +25,7 @@ import jarvis
 PAGES = Path(__file__).resolve().parent / "web"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/style.css": ("style.css", "text/css")}
-MAX_BODY = 20_000_000                 # about five minutes of speech
+MAX_BODY = 20_000_000                 # about five minutes of speech, or a large picture
 MAX_OUTPUT = 200_000                  # characters of one command's output sent to the page
 SECURITY = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
@@ -90,21 +90,22 @@ class Session:
             self.changed.notify_all()
             return True
 
-    def start(self, text):
+    def start(self, text, picture=None, name=""):
         with self.changed:
             if self.busy:
                 return False
             self.busy = True
-        self.add("user", text=text)
-        threading.Thread(target=self.turn, args=(text,), daemon=True).start()
+        shown = text if picture is None else f"[Picture: {name}] {text}".rstrip()
+        self.add("user", text=shown)
+        threading.Thread(target=self.turn, args=(text, picture), daemon=True).start()
         return True
 
     def speech(self, text):
         self.add("speech", text=text)        # the page fetches the sound if "Read aloud" is ticked
 
-    def turn(self, text):
+    def turn(self, text, picture=None):
         try:
-            self.add("answer", text=jarvis.ask_bot(text))
+            self.add("answer", text=jarvis.ask_bot(text, picture))
         except jarvis.JarvisError as e:
             self.add("error", text=str(e))
         except Exception as e:                      # the page must not stay "thinking" for ever
@@ -264,13 +265,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", 0))
             if not 0 <= size <= MAX_BODY:
-                return self.reply(413, {"error": "That is too long."})
+                return self.reply(413, {"error": "That is too long or too large (20 MB at most)."})
             raw = self.rfile.read(size)
             if url.path == "/api/listen":
                 return self.reply(200, {"text": heard(raw, int(parse_qs(url.query).get("rate", ["0"])[0]))})
             if url.path == "/api/wake":
                 query = parse_qs(url.query)
                 return self.reply(200, woken(raw, int(query.get("rate", ["0"])[0]), "reset" in query, "follow" in query))
+            if url.path == "/api/look":
+                head, _, raw = raw.partition(b"\n")    # a line of JSON, then the file: a long question fits no address
+                data = json.loads(head or b"{}")
+                text, name = str(data.get("text", "")).strip(), str(data.get("name", "picture"))[:100]
+                if not raw:
+                    return self.reply(400, {"error": "That picture is empty."})
+                return self.reply(200, {}) if session.start(text, raw, name) else self.reply(409, {"error": "Still working."})
             data = json.loads(raw or b"{}")
             if url.path == "/api/send":
                 text = str(data.get("text", "")).strip()

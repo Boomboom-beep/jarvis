@@ -16,8 +16,11 @@
   <main id="log" aria-live="polite"></main>
   <footer>
     <p id="status" role="status"></p>
+    <p id="chosen" hidden><span></span> <button id="drop" type="button">Remove</button></p>
     <form id="form">
       <textarea id="text" rows="1" placeholder="Ask, or tell me what to do" aria-label="Message" autofocus></textarea>
+      <input id="file" type="file" accept="image/*" hidden>
+      <button id="picture" type="button">Picture</button>
       <button id="mic" type="button">Mic</button>
       <button id="send" class="primary" type="submit">Send</button>
     </form>
