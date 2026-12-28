@@ -18,6 +18,7 @@ import platform
 import queue
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -381,9 +382,13 @@ def model_view(messages, acting):
     """The conversation without command output. When the model can act (run commands), its earlier reports on output
     are left out too, since they may repeat what was in it."""
     view = []
-    for message in messages:
-        message = dict(message)
+    # Only the latest picture's description goes along, or several would overfill the model's memory.
+    latest = next((m for m in reversed(messages) if m.get("seen")), None)
+    for original in messages:
+        message = dict(original)
         seen = message.pop("seen", None)
+        if original is not latest:
+            seen = None
         if seen and not acting:                          # never shown to a model that can run commands
             message["content"] += "\n\n" + seen_block(seen)
         reported = message.pop("from_output", False)
@@ -848,6 +853,13 @@ def look(text, picture):
     return answer
 
 
+def is_file(name):
+    try:
+        return bool(name) and Path(name).expanduser().is_file()
+    except (OSError, RuntimeError):             # too long to be a file name, or ~someone who does not exist
+        return False
+
+
 def picture_command(line):
     """Split what follows /look into the file name and the question. The name may be quoted, as a dropped file is."""
     line = line.strip()
@@ -857,12 +869,18 @@ def picture_command(line):
     else:
         words = line.split(" ")
         # The longest start of the line that is a file, so names with spaces work without quotes.
-        cut = next((n for n in range(len(words), 0, -1) if Path(" ".join(words[:n])).expanduser().is_file()), 1)
+        cut = next((n for n in range(len(words), 0, -1) if is_file(" ".join(words[:n]))), 1)
         name, question = " ".join(words[:cut]), " ".join(words[cut:])
-    path = Path(name).expanduser()
-    if not name or not path.is_file():
+    if not is_file(name) and os.name != "nt":   # a dropped file can arrive escaped for the shell: my\\ shot.png
+        lexer = shlex.shlex(line, posix=True)
+        lexer.whitespace_split, lexer.commenters = True, ""
+        try:
+            name, question = lexer.get_token() or "", lexer.instream.read()
+        except ValueError:                      # an unmatched quote
+            pass
+    if not is_file(name):
         raise JarvisError(f"There is no picture {name!r}. Use: /look photo.jpg what is this?")
-    return str(path), question.strip()
+    return str(Path(name).expanduser()), question.strip()
 
 
 def ask_bot(text, picture=None):
@@ -1466,4 +1484,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("jarvis", sys.modules[__name__])   # or vision.py loads a second copy, with its own errors
     sys.exit(main())

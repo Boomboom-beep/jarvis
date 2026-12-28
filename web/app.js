@@ -178,15 +178,15 @@ $("file").addEventListener("change", () => choose($("file").files[0] || null));
 $("drop").addEventListener("click", () => choose(null));
 box.addEventListener("paste", event => {
   const file = [...event.clipboardData.files].find(f => f.type.startsWith("image/"));
-  if (file) { event.preventDefault(); choose(file); }
+  // Text copied from a word processor or spreadsheet also carries a picture of itself: paste the text.
+  if (file && !event.clipboardData.getData("text/plain")) { event.preventDefault(); choose(file); }
 });
 
 async function sendPicture(file, text) {
   problem = "";
   stopSpeaking();
   try {
-    await api(`/api/look?name=${encodeURIComponent(file.name)}&text=${encodeURIComponent(text)}`, file,
-              "application/octet-stream");
+    await api("/api/look", new Blob([JSON.stringify({ name: file.name, text }) + "\n", file]), "application/octet-stream");
     return true;
   } catch (error) {
     fail(error);
@@ -217,7 +217,7 @@ box.addEventListener("keydown", event => {
   }
 });
 
-$("new").addEventListener("click", () => { problem = ""; stopSpeaking(); api("/api/new", {}).catch(fail); });
+$("new").addEventListener("click", () => { problem = ""; stopSpeaking(); choose(null); api("/api/new", {}).catch(fail); });
 
 // ---- voice out: web.py makes the sound with the same Kokoro voice
 function stopSpeaking() {

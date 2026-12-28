@@ -265,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", 0))
             if not 0 <= size <= MAX_BODY:
-                return self.reply(413, {"error": "That is too long."})
+                return self.reply(413, {"error": "That is too long or too large (20 MB at most)."})
             raw = self.rfile.read(size)
             if url.path == "/api/listen":
                 return self.reply(200, {"text": heard(raw, int(parse_qs(url.query).get("rate", ["0"])[0]))})
@@ -273,8 +273,9 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query)
                 return self.reply(200, woken(raw, int(query.get("rate", ["0"])[0]), "reset" in query, "follow" in query))
             if url.path == "/api/look":
-                query = parse_qs(url.query)
-                text, name = query.get("text", [""])[0].strip(), query.get("name", ["picture"])[0][:100]
+                head, _, raw = raw.partition(b"\n")    # a line of JSON, then the file: a long question fits no address
+                data = json.loads(head or b"{}")
+                text, name = str(data.get("text", "")).strip(), str(data.get("name", "picture"))[:100]
                 if not raw:
                     return self.reply(400, {"error": "That picture is empty."})
                 return self.reply(200, {}) if session.start(text, raw, name) else self.reply(409, {"error": "Still working."})

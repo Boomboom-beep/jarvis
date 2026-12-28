@@ -41,7 +41,10 @@ def open_picture(source):
         raise jarvis.JarvisError("Looking at pictures is not set up. Run: pip install -r requirements-vision.txt") from None
     try:
         picture = ImageOps.exif_transpose(Image.open(io.BytesIO(source) if isinstance(source, bytes) else source))
+        if picture.mode.startswith("I"):                    # 16-bit scans would otherwise come out blank
+            picture = picture.convert("I").point(lambda v: v / 256).convert("L")
         picture = picture.convert("RGBA")
+        picture.thumbnail((3000, 3000))                     # the model looks at 768 by 768; this saves memory
         return Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture).convert("RGB")
     except Exception as e:
         raise jarvis.JarvisError(f"Could not open that picture: {jarvis.one_line(e, 200)}") from None

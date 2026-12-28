@@ -177,7 +177,7 @@ pip install -r requirements-vision.txt        # large: PyTorch and Transformers
 - Terminal: `/look photo.jpg what is this?` (you can drag the file into the terminal for its name).
 - Web page: press **Picture**, or paste a screenshot, type a question and press **Send**.
 - The first picture downloads the model. It runs on this computer; the picture is not sent anywhere else.
-- Follow-up questions work from the same description, so detail it left out is lost. Florence-2 can be wrong,
+- Follow-up questions work from the latest picture's description, so detail it left out is lost. Florence-2 can be wrong,
   especially with small writing. It reads English best.
 - Writing in a picture could try to give orders, so it is only shown to requests that cannot run commands.
 - `JARVIS_VISION_DEVICE=cuda` uses the graphics card (usually full with llama-server running).
