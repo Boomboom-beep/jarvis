@@ -165,6 +165,24 @@ downloads the speech recognition model (about 500 MB). Esc stops the voice; Ctrl
 Thinking is switched off in each request unless `JARVIS_THINK=1`. Any `<think>` text that still arrives is removed
 before Jarvis reads commands, steps or answers. The model is whatever `llama-server` loaded.
 
+## Pictures
+
+Jarvis can look at a picture: [Florence-2](https://huggingface.co/florence-community/Florence-2-base-ft) describes it and
+reads any writing in it, and the language model answers from that text.
+
+```bash
+pip install -r requirements-vision.txt        # large: PyTorch and Transformers
+```
+
+- Terminal: `/look photo.jpg what is this?` (you can drag the file into the terminal for its name).
+- Web page: press **Picture**, or paste a screenshot, type a question and press **Send**.
+- The first picture downloads the model. It runs on this computer; the picture is not sent anywhere else.
+- Follow-up questions work from the same description, so detail it left out is lost. Florence-2 can be wrong,
+  especially with small writing. It reads English best.
+- Writing in a picture could try to give orders, so it is only shown to requests that cannot run commands.
+- `JARVIS_VISION_DEVICE=cuda` uses the graphics card (usually full with llama-server running).
+  `JARVIS_VISION_MODEL=florence-community/Florence-2-large-ft` is more accurate and slower.
+
 ## Chat or command
 
 Jarvis first asks the model whether your message needs a command. If not, it just talks. This adds a short delay, and it

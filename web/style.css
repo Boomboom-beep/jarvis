@@ -31,6 +31,7 @@ button.recording { background: var(--red); border-color: var(--red); color: #fff
 button:disabled { opacity: .45; cursor: default; }
 #status { min-height: 21px; margin: 0 0 6px; color: var(--muted); font-size: 13px; display: flex; gap: 10px; align-items: center; }
 #status button { padding: 1px 10px; }
+#chosen { margin: 0 0 8px; overflow-wrap: anywhere; }
 form { display: flex; gap: 8px; align-items: flex-end; }
 textarea { flex: 1; min-width: 0; resize: none; max-height: 160px; font: inherit; color: var(--text); background: var(--card);
            border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }

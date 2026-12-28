@@ -164,11 +164,45 @@ async function send(text) {
   }
 }
 
+// ---- pictures: chosen or pasted, then sent with the question
+let picture = null;
+function choose(file) {
+  picture = file;
+  $("chosen").hidden = !file;
+  $("chosen").querySelector("span").textContent = file ? `Picture: ${file.name}` : "";
+  $("file").value = "";                              // so the same file can be chosen again
+  box.focus();
+}
+$("picture").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", () => choose($("file").files[0] || null));
+$("drop").addEventListener("click", () => choose(null));
+box.addEventListener("paste", event => {
+  const file = [...event.clipboardData.files].find(f => f.type.startsWith("image/"));
+  if (file) { event.preventDefault(); choose(file); }
+});
+
+async function sendPicture(file, text) {
+  problem = "";
+  stopSpeaking();
+  try {
+    await api(`/api/look?name=${encodeURIComponent(file.name)}&text=${encodeURIComponent(text)}`, file,
+              "application/octet-stream");
+    return true;
+  } catch (error) {
+    fail(error);
+    return false;
+  }
+}
+
 $("form").addEventListener("submit", async event => {
   event.preventDefault();
-  const text = box.value.trim();
-  if (!text || $("send").disabled) return;
-  if (await send(text)) { box.value = ""; grow(); }
+  const text = box.value.trim(), file = picture;
+  if (!(text || file) || $("send").disabled) return;
+  if (await (file ? sendPicture(file, text) : send(text))) {
+    box.value = "";
+    grow();
+    if (file) choose(null);
+  }
 });
 
 function grow() {

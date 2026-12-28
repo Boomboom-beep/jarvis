@@ -1,0 +1,4 @@
+# Only for looking at pictures (/look, or the Picture button on the web page)
+torch
+transformers>=4.56
+pillow
