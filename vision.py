@@ -36,9 +36,18 @@ def load():
 def open_picture(source):
     """`source` is a file name or the bytes of a file. Turned the right way up, with see-through parts made white."""
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image, ImageOps, UnidentifiedImageError
     except ImportError:
         raise jarvis.JarvisError("Looking at pictures is not set up. Run: pip install -r requirements-vision.txt") from None
+    head = source[:12] if isinstance(source, bytes) else b""
+    if not head:
+        try:
+            with open(source, "rb") as f:
+                head = f.read(12)
+        except OSError:
+            pass
+    if head[4:8] == b"ftyp" and head[8:12] in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1"):
+        raise jarvis.JarvisError("Unsupported file type: HEIC photos cannot be read. Save it as a JPEG or PNG first.")
     try:
         picture = ImageOps.exif_transpose(Image.open(io.BytesIO(source) if isinstance(source, bytes) else source))
         if picture.mode.startswith("I"):                    # 16-bit scans would otherwise come out blank
@@ -46,6 +55,8 @@ def open_picture(source):
         picture = picture.convert("RGBA")
         picture.thumbnail((3000, 3000))                     # the model looks at 768 by 768; this saves memory
         return Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture).convert("RGB")
+    except UnidentifiedImageError:
+        raise jarvis.JarvisError("Unsupported file type. Use a PNG, JPEG, WebP, GIF or BMP picture.") from None
     except Exception as e:
         raise jarvis.JarvisError(f"Could not open that picture: {jarvis.one_line(e, 200)}") from None
 

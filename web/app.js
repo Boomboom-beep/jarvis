@@ -77,7 +77,21 @@ function approval(event) {
 function show(event) {
   if (event.type !== "output") output = null;
   if (event.type === "user") { muted = false; add(element("div", "message user", event.text)); }
-  else if (event.type === "note") add(element("div", "message note", event.text));
+  else if (event.type === "picture") {
+    const figure = element("figure", "message answer");
+    const image = element("img");
+    image.alt = event.title;
+    image.onload = () => { log.scrollTop = log.scrollHeight; };
+    image.src = event.data;
+    const link = element("a", "", event.title);
+    if (/^https?:\/\//i.test(event.source)) link.href = event.source;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    const caption = element("figcaption");
+    caption.append(link);
+    figure.append(image, caption);
+    add(figure);
+  } else if (event.type === "note") add(element("div", "message note", event.text));
   else if (event.type === "error") {
     follow = false;
     if (reply) { finishReply(reply); reply = null; }
@@ -180,6 +194,18 @@ box.addEventListener("paste", event => {
   const file = [...event.clipboardData.files].find(f => f.type.startsWith("image/"));
   // Text copied from a word processor or spreadsheet also carries a picture of itself: paste the text.
   if (file && !event.clipboardData.getData("text/plain")) { event.preventDefault(); choose(file); }
+});
+
+// A file dropped anywhere on the page. Without this the browser would leave the page to open it.
+const holdsFile = event => [...event.dataTransfer.types].includes("Files");
+document.addEventListener("dragover", event => { if (holdsFile(event)) event.preventDefault(); });
+document.addEventListener("drop", event => {
+  if (!holdsFile(event)) return;
+  event.preventDefault();
+  const file = [...event.dataTransfer.files].find(f => f.type.startsWith("image/") || /\.(heic|heif|avif)$/i.test(f.name));
+  problem = file ? "" : "Unsupported file type. Drop a picture.";
+  if (file) choose(file);
+  refresh();
 });
 
 async function sendPicture(file, text) {

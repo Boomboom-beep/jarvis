@@ -78,6 +78,8 @@ Put one command in each call; do not join separate actions with && or ;."""
 # A model offered a function may call it when nobody asked for anything to be done. So a short check first decides whether to
 # offer it at all.
 CHAT_SYSTEM = f"""You are {BOT}, a concise personal assistant. Answers may be read aloud, so keep them short and plain.
+When the user asks to see what someone or something looks like, a picture is fetched and shown separately, so do not say
+you cannot show pictures.
 Answer in words. You can also {"search the web, and " if SEARCH else ""}run commands on the user's computer ({platform.system()}) when they ask
 for something to be done there. Nothing is run for this message, so never claim you ran something. You have
 not opened any link, so never say what is at one. A command the user declined did not run.
@@ -102,6 +104,7 @@ CHAT: conversation, general knowledge, maths, advice, or a question about someth
 UNCLEAR: they want something done but do not say what, such as "do the thing" or "fix it"."""
 
 EXAMPLES = [("hi there", "CHAT"), ("show the files here", "COMMAND"), ("what is a CPU?", "CHAT"),
+            ("show me a picture of a red panda", "CHAT"),
             ("how much memory do I have?", "COMMAND"), ("thank you", "CHAT"), ("make a new folder for photos", "COMMAND"),
             ("what did I just refuse?", "CHAT"), ("yes do it", "COMMAND"), ("how do I exit vim?", "CHAT"),
             ("what did I refuse?", "CHAT"), ("which commands did you run?", "CHAT"),
@@ -173,6 +176,14 @@ def say(text=""):
         voice.later.append(text)
     else:
         print(text)
+
+
+def show_picture(data, kind, title, source):
+    """A terminal cannot show pictures, so save it and say where (web.py shows it on the page)."""
+    VOICE_DIR.mkdir(parents=True, exist_ok=True)
+    path = VOICE_DIR / f"picture.{kind}"                      # only the latest is kept
+    path.write_bytes(data)
+    say(f"Picture: {title}\n  saved to {path}\n  from {source}")
 
 
 def show_output(line):
@@ -576,8 +587,9 @@ def only_public(route):
         route.abort()
 
 
-def read_pages(urls, limit):
-    """The visible text of each page that could be read, by address. Nothing is clicked or typed."""
+def read_pages(urls, limit, pictures=None):
+    """The visible text of each page that could be read, by address. Nothing is clicked or typed. Each page's main
+    picture, if it names one, is put into `pictures`."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -617,6 +629,8 @@ def read_pages(urls, limit):
                     text = "\n".join(filter(None, (one_line(line, 1000) for line in lines)))[:limit]
                     if text:
                         texts[url] = text
+                        if pictures is not None:
+                            pictures[url] = page_picture(page, url)
                 except Exception as e:
                     say(f"Could not read {url}: {one_line(e, 150)}")
                 finally:
@@ -628,6 +642,18 @@ def read_pages(urls, limit):
         gate.shutdown()
         gate.server_close()
     return texts
+
+
+def page_picture(page, url):
+    """(picture address, title, page address, whether it says it is an article) from the page's own preview tags."""
+    try:
+        picture, title, sort = page.evaluate("""() => ["og:image", "og:title", "og:type"].map(
+            name => document.querySelector(`meta[property="${name}"]`)?.content || "")""")
+        if picture:
+            return urllib.parse.urljoin(page.url, picture), title or url, url, sort == "article"
+    except Exception:
+        pass
+    return None
 
 
 def find_links(text):
@@ -653,7 +679,11 @@ def web_answer(text, listed):
 
 def page_answer(text, urls):
     """Answer from the pages the user linked to."""
-    pages = read_pages(urls, 12000)
+    global _article
+    pictures = {}
+    pages = read_pages(urls, 12000, pictures)
+    found = [p for p in pictures.values() if p]
+    _article = next((p for p in found if p[3]), found[0] if found else None)
     if not pages:
         return "I could not read that page."
     return web_answer(text, "\n\n".join(f"{url}\n{body}" for url, body in pages.items()))
@@ -661,6 +691,7 @@ def page_answer(text, urls):
 
 def search_answer(text, past, query=None):
     """Search the web and put the results into words. No functions are offered, so nothing can be run."""
+    global _article
     if query is None:
         query = search_query(text, past)
     else:
@@ -673,7 +704,11 @@ def search_answer(text, past, query=None):
     addresses = [address for _, address, _ in results if address][:2]
     if PAGES and addresses:             # read the first two results in full; the snippets are the fallback
         try:
-            pages = read_pages(addresses, 6000)
+            pictures = {}
+            pages = read_pages(addresses, 6000, pictures)
+            if re.search(r"\b(news|headlines?|article)\b", f"{text} {query}", re.I):      # else a site's logo, say
+                found = [pictures[a] for a in addresses if pictures.get(a)]
+                _article = next((p for p in found if p[3]), found[0] if found else None)
         except JarvisError as e:
             say(f"(Using search snippets only. {e})")
     listed = "\n\n".join(f"{title}\n{address}\n{pages.get(address, snippet)}" for title, address, snippet in results)
@@ -863,6 +898,9 @@ def is_file(name):
 def picture_command(line):
     """Split what follows /look into the file name and the question. The name may be quoted, as a dropped file is."""
     line = line.strip()
+    link = re.match(r"""(['"]?)file://(?:localhost)?(/.*?)\1(?:\s+|$)(.*)""", line)     # some file managers drop a link
+    if link and is_file(urllib.parse.unquote(link[2])):
+        return urllib.parse.unquote(link[2]), link[3].strip()
     if line[:1] in ("'", '"') and line.find(line[0], 1) > 0:
         end = line.find(line[0], 1)
         name, question = line[1:end], line[end + 1:]
@@ -883,14 +921,41 @@ def picture_command(line):
     return str(Path(name).expanduser()), question.strip()
 
 
+def dropped_picture(line):
+    """The file, if the whole line is just a picture dragged into the terminal."""
+    if not re.match(r"""['"]?(/|~|file://|[A-Za-z]:\\)""", line):
+        return None
+    try:
+        name, question = picture_command(line)
+    except JarvisError:
+        return None
+    picture = re.search(r"\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif)$", name, re.I)
+    return name if picture and not question else None
+
+
 def ask_bot(text, picture=None):
     """Answer the message. While `speech` is set, the answer is also handed to it, piece by piece."""
-    global _said, _several
+    global _said, _several, _article
     _said = _several = False
+    _article = None
     answer = respond(text) if picture is None else look(text, picture)
     if speech and not _said:                             # it did not arrive as a stream
         Phrases(speech).feed(answer, final=True)
+    last = history[-1] if history else {}
+    # Not after commands, nor for your own picture.
+    if picture is None and last.get("role") == "assistant" and not any(m.get("tool_calls") for m in last_turn()):
+        import pictures
+        pictures.illustrate(text, [m["content"] for m in history if m["role"] == "user"][:-1], _article)
     return answer
+
+
+def last_turn():
+    """The messages of the request just answered."""
+    start = max((i for i, m in enumerate(history) if m["role"] == "user"), default=0)
+    return history[start:]
+
+
+_article = None           # the main picture of a page read for this answer
 
 
 def respond(text):
@@ -1448,6 +1513,9 @@ def chat(aloud, wake=False):
             if text == "/look" or text.startswith("/look "):
                 picture, question = picture_command(text[5:])
                 turn(question, aloud, picture)
+                continue
+            if dropped := dropped_picture(text):
+                turn("", aloud, dropped)
                 continue
             if not text:
                 text = transcribe(record())

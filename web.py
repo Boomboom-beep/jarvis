@@ -5,6 +5,7 @@
 The page is served to this computer only (127.0.0.1), and every request needs the key in the printed address.
 """
 import argparse
+import base64
 import hmac
 import io
 import json
@@ -29,7 +30,7 @@ MAX_BODY = 20_000_000                 # about five minutes of speech, or a large
 MAX_OUTPUT = 200_000                  # characters of one command's output sent to the page
 SECURITY = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                               "media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                               "media-src blob:; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
@@ -61,6 +62,9 @@ class Session:
             self.shown += len(line)
             if self.shown >= MAX_OUTPUT:
                 self.add("output", text="\n... (more output not shown)\n")
+
+    def show_picture(self, data, kind, title, source):
+        self.add("picture", data=f"data:image/{kind};base64,{base64.b64encode(data).decode()}", title=title, source=source)
 
     def ask_approval(self, command):
         return self.ask(command=command, shell=jarvis.SHELL, folder=os.getcwd(), web=jarvis._web_used)
@@ -306,6 +310,7 @@ def connect():
     """Point jarvis.py at the page instead of the terminal."""
     jarvis.say, jarvis.show_output, jarvis.ask_approval = session.say, session.show_output, session.ask_approval
     jarvis.ask_search, jarvis.speech = session.ask_search, session.speech
+    jarvis.show_picture = session.show_picture
     # No keyboard for commands: they must not wait for typing in the terminal behind the page.
     jarvis.RUN_OPTIONS = {"stdin": subprocess.DEVNULL}
     if os.name == "nt":

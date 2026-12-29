@@ -1,0 +1,134 @@
+"""Fetches a picture to go with an answer, only when it helps: of someone or something you asked about (from Wikipedia),
+or the main picture of a news article Jarvis read. JARVIS_IMAGES=off turns it off.
+"""
+import json
+import os
+import re
+import socketserver
+import threading
+import urllib.parse
+import urllib.request
+
+import jarvis
+
+ON = os.environ.get("JARVIS_IMAGES", "").strip().lower() not in ("0", "false", "no", "off")
+MAX_BYTES = 8_000_000
+AGENT = {"User-Agent": "Jarvis/1.0 (personal assistant on the user's computer)"}
+# Only messages like these are worth asking the model about.
+MAYBE = re.compile(r"\b(who(?:'s| is| was| are| were)|tell me about|pictures?|photos?|images?|look(?:s|ed)? like|show me)\b",
+                   re.I)
+ASKED = re.compile(r"\b(pictures?|photos?|images?|look(?:s|ed)? like)\b", re.I)          # you asked to see it
+SUBJECT = """Decide whether a photo would help with the user's latest message. It helps when they ask who a particular
+named person is, ask to hear about a particular named person, place, animal, building or thing, or ask to see one.
+Reply with only its name, as an encyclopedia would title it, using earlier messages to work out "he", "she" or "it".
+Otherwise (files, commands, advice, explanations, ideas, private people such as friends or family) reply NONE."""
+EXAMPLES = [("who is Marie Curie?", "Marie Curie"), ("show me the files here", "NONE"),
+            ("what does a red panda look like?", "Red panda"), ("who is my sister's boss?", "NONE"),
+            ("tell me about the Eiffel Tower", "Eiffel Tower"), ("tell me about recursion", "NONE")]
+
+
+def subject(text, earlier):
+    """What a picture should show for this message, or None."""
+    if not MAYBE.search(text):
+        return None
+    messages = [{"role": "system", "content": SUBJECT}]
+    for example, name in EXAMPLES:
+        messages += [{"role": "user", "content": example}, {"role": "assistant", "content": name}]
+    ask = "".join(f"Earlier message: {jarvis.one_line(line, 300)}\n" for line in earlier[-3:]) + text
+    reply = jarvis.chat_request(messages + [{"role": "user", "content": ask}], think=False, temperature=0, max_tokens=20)
+    name = jarvis.one_line(reply.get("content", "").strip().strip("\"'."), 100)
+    return None if not name or name.upper().startswith("NONE") else name
+
+
+class Public(urllib.request.BaseHandler):
+    """Sends every request, redirects included, through jarvis.Gate, which refuses local and private addresses."""
+    handler_order = 50
+
+    def __init__(self, gate):
+        self.gate = gate
+
+    def http_open(self, request):
+        request.set_proxy(self.gate, "http")          # and on to the usual handler, which opens it
+
+    https_open = http_open
+
+
+class WebOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, address):
+        if not address.lower().startswith(("http://", "https://")):
+            return None
+        return super().redirect_request(request, fp, code, message, headers, address)
+
+
+def fetch(address):
+    if not address.lower().startswith(("http://", "https://")):
+        raise ValueError("not a web address")
+    gate = socketserver.ThreadingTCPServer(("127.0.0.1", 0), jarvis.Gate)
+    gate.daemon_threads = True
+    gate.handle_error = lambda *_: None
+    threading.Thread(target=gate.serve_forever, daemon=True).start()
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), WebOnly(),
+                                             Public(f"127.0.0.1:{gate.server_address[1]}"))
+        with opener.open(urllib.request.Request(address, headers=AGENT), timeout=10) as response:
+            data = response.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise ValueError("too large")
+        return data
+    finally:
+        gate.shutdown()
+        gate.server_close()
+
+
+def kind(data):
+    """The picture's type from its first bytes, or None. What the site calls it is not trusted."""
+    for start, name in ((b"\xff\xd8\xff", "jpeg"), (b"\x89PNG\r\n\x1a\n", "png"), (b"GIF8", "gif")):
+        if data.startswith(start):
+            return name
+    return "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
+
+
+def words(text):
+    return set(re.findall(r"\w+", text.casefold())) - {"the", "a", "an", "of"}
+
+
+def wikipedia(name):
+    """(picture address, article title, article address) for the article about `name`, or None."""
+    query = urllib.parse.urlencode({
+        "action": "query", "format": "json", "generator": "search", "gsrsearch": name, "gsrlimit": 1,
+        "prop": "pageimages|info", "piprop": "thumbnail", "pithumbsize": 640, "inprop": "url"})
+    found = json.loads(fetch("https://en.wikipedia.org/w/api.php?" + query))
+    for page in found.get("query", {}).get("pages", {}).values():
+        # The closest article must be about what was asked for, not merely mention it.
+        if words(name) <= words(page.get("title", "")) and page.get("thumbnail"):
+            return page["thumbnail"]["source"], page["title"], page["fullurl"]
+    return None
+
+
+def show(address, title, source):
+    data = fetch(address)
+    name = kind(data)
+    if not name:
+        return False
+    jarvis.show_picture(data, name, jarvis.one_line(title, 150), source)
+    return True
+
+
+def illustrate(text, earlier, article):
+    """Show one picture for the answer just given, if one helps. `article` is (picture, title, address, is_article) from
+    a page that was read, or None. A picture is a bonus: nothing here may spoil the answer."""
+    if not ON:
+        return
+    try:
+        if article and (article[3] or ASKED.search(text)):          # a front page's picture is only a logo
+            if show(*article[:3]):
+                return
+        name = subject(text, earlier)
+        if not name:
+            return
+        found = wikipedia(name)
+        if not (found and show(*found)) and ASKED.search(text):
+            jarvis.say(f"(No picture of {name} found on Wikipedia.)")
+    except Exception as e:
+        if ASKED.search(text):
+            jarvis.say(f"(Could not fetch a picture: {jarvis.one_line(e, 150)})")
