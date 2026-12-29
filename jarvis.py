@@ -57,6 +57,7 @@ WAKE_WAIT = 8                  # seconds to start talking after a bare "hey Jarv
 MAX_STEPS = 15                 # function calls in one answer
 SEARCH = os.environ.get("JARVIS_SEARCH", "").strip().lower() not in ("0", "false", "no", "off")
 SEARCH_RESULTS = 5
+IMAGES = os.environ.get("JARVIS_IMAGES", "").strip().lower() not in ("0", "false", "no", "off")
 PAGES = os.environ.get("JARVIS_PAGES", "").strip().lower() not in ("0", "false", "no", "off")
 URL = re.compile(r"https?://[^\s<>\"'`\u2018\u2019\u201c\u201d]+", re.I)
 
@@ -77,9 +78,10 @@ Put one command in each call; do not join separate actions with && or ;."""
 
 # A model offered a function may call it when nobody asked for anything to be done. So a short check first decides whether to
 # offer it at all.
-CHAT_SYSTEM = f"""You are {BOT}, a concise personal assistant. Answers may be read aloud, so keep them short and plain.
+PICTURES = """
 When the user asks to see what someone or something looks like, a picture is fetched and shown separately, so do not say
-you cannot show pictures.
+you cannot show pictures.""" if IMAGES and SEARCH else ""         # when off, none will follow, so none is promised
+CHAT_SYSTEM = f"""You are {BOT}, a concise personal assistant. Answers may be read aloud, so keep them short and plain.{PICTURES}
 Answer in words. You can also {"search the web, and " if SEARCH else ""}run commands on the user's computer ({platform.system()}) when they ask
 for something to be done there. Nothing is run for this message, so never claim you ran something. You have
 not opened any link, so never say what is at one. A command the user declined did not run.

@@ -81,7 +81,8 @@ function show(event) {
     const figure = element("figure", "message answer");
     const image = element("img");
     image.alt = event.title;
-    image.onload = () => { log.scrollTop = log.scrollHeight; };
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;      // or you are reading further up
+    image.onload = () => { if (atEnd) log.scrollTop = log.scrollHeight; };
     image.src = event.data;
     const link = element("a", "", event.title);
     if (/^https?:\/\//i.test(event.source)) link.href = event.source;

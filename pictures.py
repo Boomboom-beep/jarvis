@@ -2,16 +2,15 @@
 or the main picture of a news article Jarvis read. JARVIS_IMAGES=off turns it off.
 """
 import json
-import os
 import re
 import socketserver
+import string
 import threading
 import urllib.parse
 import urllib.request
 
 import jarvis
 
-ON = os.environ.get("JARVIS_IMAGES", "").strip().lower() not in ("0", "false", "no", "off")
 MAX_BYTES = 8_000_000
 DEADLINE = 20                    # seconds for one download, however slowly it trickles in
 AGENT = {"User-Agent": "Jarvis/1.0 (personal assistant on the user's computer)"}
@@ -80,6 +79,7 @@ def fetch(address):
 def download(address):
     if not address.lower().startswith(("http://", "https://")):
         raise ValueError("not a web address")
+    address = urllib.parse.quote(address, safe=string.punctuation)      # sites leave spaces and accents in; urllib refuses
     gate = socketserver.ThreadingTCPServer(("127.0.0.1", 0), jarvis.Gate)
     gate.daemon_threads = True
     gate.handle_error = lambda *_: None
@@ -117,7 +117,7 @@ def wikipedia(name):
     found = json.loads(fetch("https://en.wikipedia.org/w/api.php?" + query))
     for page in found.get("query", {}).get("pages", {}).values():
         # The closest article must be about what was asked for, not merely mention it.
-        if words(name) <= words(page.get("title", "")) and page.get("thumbnail"):
+        if words(name) and words(name) <= words(page.get("title", "")) and page.get("thumbnail"):
             return page["thumbnail"]["source"], page["title"], page["fullurl"]
     return None
 
@@ -135,7 +135,7 @@ def illustrate(text, earlier, article, recent=None):
     """Show one picture for the answer just given, if one helps. `article` is (picture, title, address, is_article) from
     a page that was read, or None. `recent` is the latest messages when the answer came from the web. A picture is a
     bonus: nothing here may spoil the answer."""
-    if not ON:
+    if not jarvis.IMAGES:
         return
     try:
         if article and (article[3] or ASKED.search(text)):          # a front page's picture is only a logo
