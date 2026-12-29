@@ -193,7 +193,7 @@ When it helps, Jarvis shows a picture with its answer:
 
 The web page shows it in the chat; the terminal saves it in `~/.cache/jarvis` (latest only) and prints where. The name
 you ask about is sent to Wikipedia, and pictures are downloaded from the site that has them (local and private
-addresses are refused). `JARVIS_IMAGES=off` turns this off. Article pictures need Playwright (see below).
+addresses are refused). `JARVIS_IMAGES=off` turns this off; `JARVIS_SEARCH=off` turns off the Wikipedia ones. Article pictures need Playwright (see below).
 
 ## Chat or command
 

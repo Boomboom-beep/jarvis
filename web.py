@@ -110,6 +110,7 @@ class Session:
     def turn(self, text, picture=None):
         try:
             self.add("answer", text=jarvis.ask_bot(text, picture))
+            jarvis.illustrate(text, picture)
         except jarvis.JarvisError as e:
             self.add("error", text=str(e))
         except Exception as e:                      # the page must not stay "thinking" for ever

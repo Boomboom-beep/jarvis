@@ -646,14 +646,22 @@ def read_pages(urls, limit, pictures=None):
 
 def page_picture(page, url):
     """(picture address, title, page address, whether it says it is an article) from the page's own preview tags."""
+    from playwright.sync_api import Error
+
+    def tag(name):              # read without running anything in the page, which could then never return
+        try:
+            return page.locator(f'meta[property="og:{name}"]').first.get_attribute("content", timeout=500) or ""
+        except Error:           # the page has no such tag
+            return ""
+
+    picture = tag("image")
+    if not picture:
+        return None
     try:
-        picture, title, sort = page.evaluate("""() => ["og:image", "og:title", "og:type"].map(
-            name => document.querySelector(`meta[property="${name}"]`)?.content || "")""")
-        if picture:
-            return urllib.parse.urljoin(page.url, picture), title or url, url, sort == "article"
-    except Exception:
-        pass
-    return None
+        address = urllib.parse.urljoin(page.url, picture)
+    except ValueError:
+        return None
+    return address, tag("title") or url, url, tag("type") == "article"
 
 
 def find_links(text):
@@ -941,12 +949,17 @@ def ask_bot(text, picture=None):
     answer = respond(text) if picture is None else look(text, picture)
     if speech and not _said:                             # it did not arrive as a stream
         Phrases(speech).feed(answer, final=True)
+    return answer
+
+
+def illustrate(text, picture=None):
+    """A picture to go with the answer just given. Called once the answer is out, so fetching never holds it back."""
     last = history[-1] if history else {}
     # Not after commands, nor for your own picture.
     if picture is None and last.get("role") == "assistant" and not any(m.get("tool_calls") for m in last_turn()):
         import pictures
-        pictures.illustrate(text, [m["content"] for m in history if m["role"] == "user"][:-1], _article)
-    return answer
+        recent = [m.get("content") or "" for m in history[-6:]] if last.get("from_output") else None
+        pictures.illustrate(text, [m["content"] for m in history if m["role"] == "user"][:-1], _article, recent)
 
 
 def last_turn():
@@ -1473,11 +1486,10 @@ def turn(text, aloud, picture=None):
     speech = voice.say if voice else None
     try:
         answer = ask_bot(text, picture)
-        if not voice:
+        if voice:
+            voice.finish(answer)
+        else:
             print(f"\n{BOT}: {answer}\n")
-            return False
-        voice.finish(answer)
-        return voice.interrupted
     except BaseException:
         if voice:
             voice.stop()
@@ -1486,7 +1498,10 @@ def turn(text, aloud, picture=None):
                 print()
         raise
     finally:
+        interrupted = bool(voice and voice.interrupted)
         speech = voice = None
+    illustrate(text, picture)
+    return interrupted
 
 
 def chat(aloud, wake=False):

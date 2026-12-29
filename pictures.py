@@ -13,6 +13,7 @@ import jarvis
 
 ON = os.environ.get("JARVIS_IMAGES", "").strip().lower() not in ("0", "false", "no", "off")
 MAX_BYTES = 8_000_000
+DEADLINE = 20                    # seconds for one download, however slowly it trickles in
 AGENT = {"User-Agent": "Jarvis/1.0 (personal assistant on the user's computer)"}
 # Only messages like these are worth asking the model about.
 MAYBE = re.compile(r"\b(who(?:'s| is| was| are| were)|tell me about|pictures?|photos?|images?|look(?:s|ed)? like|show me)\b",
@@ -61,6 +62,22 @@ class WebOnly(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(address):
+    got = {}
+
+    def work():
+        try:
+            got["data"] = download(address)
+        except Exception as e:
+            got["error"] = e
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(DEADLINE)
+    if "data" in got:
+        return got["data"]
+    raise got.get("error") or ValueError("took too long")
+
+
+def download(address):
     if not address.lower().startswith(("http://", "https://")):
         raise ValueError("not a web address")
     gate = socketserver.ThreadingTCPServer(("127.0.0.1", 0), jarvis.Gate)
@@ -114,17 +131,21 @@ def show(address, title, source):
     return True
 
 
-def illustrate(text, earlier, article):
+def illustrate(text, earlier, article, recent=None):
     """Show one picture for the answer just given, if one helps. `article` is (picture, title, address, is_article) from
-    a page that was read, or None. A picture is a bonus: nothing here may spoil the answer."""
+    a page that was read, or None. `recent` is the latest messages when the answer came from the web. A picture is a
+    bonus: nothing here may spoil the answer."""
     if not ON:
         return
     try:
         if article and (article[3] or ASKED.search(text)):          # a front page's picture is only a logo
             if show(*article[:3]):
                 return
+        if not jarvis.SEARCH:                  # nothing you ask about leaves this computer
+            return
         name = subject(text, earlier)
-        if not name:
+        # The model names the subject from memory, which may not be who the web answer is about.
+        if not name or (recent is not None and not words(name) <= words(" ".join([text, *recent]))):
             return
         found = wikipedia(name)
         if not (found and show(*found)) and ASKED.search(text):
