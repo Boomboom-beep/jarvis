@@ -19,11 +19,12 @@ main { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10
 .answer > *, .answer li { margin: 0; }
 .answer > * + * { margin-top: 8px; }
 .answer h3 { font-size: 16px; }
-.answer ul, .answer ol { padding-left: 22px; }
+.answer ul { padding-left: 22px; }
+.answer ol { padding-left: 4px; list-style-position: inside; }   /* a year as a number stays in the box */
 .answer blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
 .answer code { font: 13px ui-monospace, Consolas, monospace; background: var(--bg); border-radius: 4px; padding: 1px 4px; }
 .answer pre { background: var(--bg); border-radius: 8px; padding: 10px; }
-.answer a { color: var(--blue); }
+.answer a { color: var(--blue); unicode-bidi: isolate; }   /* a label cannot reorder the address after it */
 figure.message { margin: 0; white-space: normal; }
 figure img { display: block; max-width: 100%; max-height: 360px; border-radius: 8px; }
 figcaption { font-size: 13px; margin-top: 6px; }

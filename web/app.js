@@ -41,8 +41,9 @@ function element(tag, className, text) {
 
 // ---- Markdown in answers, built element by element, so nothing in an answer is ever read as HTML
 const EMPHASIS = new RegExp("(`+)(?<code>[^`\\n]+)\\1"
-  + "|(?<![\\p{L}\\p{N}_*])(?<stars>\\*{1,3})(?=[^\\s*])(?<starred>[^\\n]*?[^\\s*])\\k<stars>(?![\\p{L}\\p{N}_*])"
-  + "|(?<![\\p{L}\\p{N}_])(?<lines>_{1,3})(?=[^\\s_])(?<lined>[^\\n]*?[^\\s_])\\k<lines>(?![\\p{L}\\p{N}_])"
+  + "|(?<![\\p{L}\\p{N}_*/\\\\])(?<stars>\\*{1,3})(?=[^\\s*/\\\\])(?!(?<!\\*\\*)\\.)"     // not paths or globs
+  + "(?<starred>[^\\n]*?[^\\s*/\\\\])\\k<stars>(?![\\p{L}\\p{N}_*/\\\\])"
+  + "|(?<![\\p{L}\\p{N}_])(?<lines>_)(?=[^\\s_])(?<lined>[^\\n]*?[^\\s_])_(?![\\p{L}\\p{N}_])"             // not __init__
   + "|~~(?=\\S)(?<struck>[^\\n]*?\\S)~~"
   + "|\\[(?<label>[^\\]\\n]+)\\]\\((?<url>https?://[^\\s()]+(?:\\([^\\s()]*\\)[^\\s()]*)*)\\)", "u");
 
@@ -61,7 +62,7 @@ function inline(node, text) {
       node.append(link);
       try {                                            // say where it really goes
         const { host } = new URL(url);
-        if (!label.includes(host)) node.append(` (${host})`);
+        if (label !== url && label !== host) node.append(` (${host})`);     // "mybank.com" contains "bank.co"
       } catch { /* not a real address: the title still shows it */ }
     } else {
       const mark = stars || lines;
@@ -74,29 +75,32 @@ function inline(node, text) {
   node.append(text);
 }
 
+const FENCE = /^\s*```(?!.*```)/;                    // ```ls``` on one line is not the start of a block
 function markdown(node, text) {
   node.textContent = "";
   let paragraph = null, list = null, code = null;
   for (const line of text.split("\n")) {
     if (code) {
-      if (/^\s*```/.test(line)) code = null;
+      if (FENCE.test(line)) code = null;
       else code.append((code.textContent ? "\n" : "") + line);
       continue;
     }
     const heading = line.match(/^#{1,6}\s+(.*)/), item = line.match(/^\s*(?:([-*+])|(\d{1,9})[.)])\s+(.*)/);
-    const quote = line.match(/^>\s?(.*)/);
+    const quote = line.match(/^>(?!\s*[\d=])\s?(.*)/);          // "> 5 GB" means more than
     if (item) {
       const tag = item[1] ? "ul" : "ol";
       if (!list || list.localName !== tag) {
         list = node.appendChild(element(tag));
         if (item[2]) list.start = Number(item[2]);
       }
-      inline(list.appendChild(element("li")), item[3]);
+      const entry = list.appendChild(element("li"));
+      if (item[2]) entry.value = Number(item[2]);        // as written, never renumbered
+      inline(entry, item[3]);
       paragraph = null;
       continue;
     }
     list = null;
-    if (/^\s*```/.test(line)) { code = node.appendChild(element("pre")); paragraph = null; }
+    if (FENCE.test(line)) { code = node.appendChild(element("pre")); paragraph = null; }
     else if (heading || quote) {
       inline(node.appendChild(element(heading ? "h3" : "blockquote")), (heading || quote)[1]);
       paragraph = null;
@@ -111,10 +115,10 @@ function markdown(node, text) {
 
 // While an answer is being revealed, close what is still open, so its marks do not flash up.
 function closeOpen(text) {
-  if ((text.match(/^\s*```/gm) || []).length % 2) return text;
+  if (text.split("\n").filter(line => FENCE.test(line)).length % 2) return text;
   let rest = text.slice(text.lastIndexOf("\n") + 1), found;
   while ((found = EMPHASIS.exec(rest))) rest = rest.slice(0, found.index) + rest.slice(found.index + found[0].length);
-  const open = rest.match(/(?<![\p{L}\p{N}_*])\*{1,3}(?=[^\s*.])|(?<![\p{L}\p{N}_])__(?=[^\s_])|`/gu);
+  const open = rest.match(/(?<![\p{L}\p{N}_*/\\])\*{1,3}(?=[^\s*./\\])|`/gu);
   return open ? text.trimEnd() + open.reverse().join("") : text;
 }
 

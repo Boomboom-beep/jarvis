@@ -306,10 +306,12 @@ TOKEN = re.compile(r"```.*?(?:```|$)\S*\s*|\[[^\]\n]*\]\([^)\n]*\)\S*\s*|\S+\s*|
 
 # **bold**, *italics*, `code` and ~~struck~~ text, opened and closed on one line. web/app.js has the same pattern.
 EMPHASIS = re.compile(r"(`+)(?P<code>[^`\n]+)\1"
-                      r"|(?<![\w*])(?P<stars>\*{1,3})(?=[^\s*])(?P<starred>[^\n]*?[^\s*])(?P=stars)(?![\w*])"
-                      r"|(?<![\w_])(?P<lines>_{1,3})(?=[^\s_])(?P<lined>[^\n]*?[^\s_])(?P=lines)(?![\w_])"
+                      # Not next to a slash, nor "*.": those are paths and globs, which must be shown as written.
+                      r"|(?<![\w*/\\])(?P<stars>\*{1,3})(?=[^\s*/\\])(?!(?<!\*\*)\.)"
+                      r"(?P<starred>[^\n]*?[^\s*/\\])(?P=stars)(?![\w*/\\])"
+                      r"|(?<![\w_])(?P<lines>_)(?=[^\s_])(?P<lined>[^\n]*?[^\s_])_(?![\w_])"      # not __init__
                       r"|(?P<tildes>~~)(?=\S)(?P<struck>[^\n]*?\S)~~")
-OPENER = re.compile(r"(?<![\w*])\*{1,3}(?=[^\s*.])|(?<![\w_])__(?=[^\s_])|`")
+OPENER = re.compile(r"(?<![\w*/\\])\*{1,3}(?=[^\s*./\\])|`")
 
 
 def still_open(text):
@@ -859,7 +861,7 @@ def run_steps(steps, kinds, past, new):
                         continue
                 found = search_answer(step, past, query)
                 searched, missed = True, False
-                say(found)
+                say(printable(found))
                 summary.append(f"Step {number}, {step}: {found}")
             except JarvisError as e:
                 found = ""
@@ -1284,7 +1286,7 @@ def markup(text):
 
     for line in text.splitlines(keepends=True):
         body = line.rstrip("\r\n")
-        if body.lstrip().startswith("```"):
+        if re.match(r"\s*```(?!.*```)", body):          # ```ls``` on one line is not the start of a block
             fenced = not fenced
             edits.append((offset, offset + len(body), ""))
         elif not fenced:
@@ -1304,13 +1306,16 @@ def markup(text):
     return sorted(edits, key=lambda edit: edit[:2])
 
 
+def printable(text):
+    """An answer can quote a web page, which must not control the terminal."""
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+
+
 def styled(text, start=0, end=None):
     """text[start:end] ready for the terminal: Markdown shown as bold, italics and so on."""
     end = len(text) if end is None else end
 
-    def safe(part):                      # an answer can quote a web page, which must not control the terminal
-        return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", part)
-
+    safe = printable
     if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
         return safe(text[start:end])
     edits = markup(text)

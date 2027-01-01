@@ -15,7 +15,7 @@ MAX_BYTES = 8_000_000
 DEADLINE = 20                    # seconds for one download, however slowly it trickles in
 AGENT = {"User-Agent": "Jarvis/1.0 (personal assistant on the user's computer)"}
 # Only messages like these are worth asking the model about.
-MAYBE = re.compile(r"\b((?:who|what|where)(?:'s|'re| is| was| are| were)|(?:tell me|what|how) about|pictures?|photos?"
+MAYBE = re.compile(r"\b((?:who|what|where)(?:['\u2019]s|['\u2019]re| is| was| are| were)|(?:tell me|what|how) about|pictures?|photos?"
                    r"|images?|look(?:s|ed)? like|show me|describe|heard of|do you know|(?:info|information|facts?) (?:on|about)"
                    r"|history of|visit(?:ing)?|(?:going|trip) to)\b", re.I)
 ASKED = re.compile(r"\b(pictures?|photos?|images?|look(?:s|ed)? like)\b", re.I)          # you asked to see it
