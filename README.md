@@ -174,14 +174,26 @@ reads any writing in it, and the language model answers from that text.
 pip install -r requirements-vision.txt        # large: PyTorch and Transformers
 ```
 
-- Terminal: `/look photo.jpg what is this?` (you can drag the file into the terminal for its name).
-- Web page: press **Picture**, or paste a screenshot, type a question and press **Send**.
+- Terminal: `/look photo.jpg what is this?`, or drag a picture into the terminal and press Enter.
+- Web page: press **Picture**, drag a file onto the page, or paste a screenshot, type a question and press **Send**.
 - The first picture downloads the model. It runs on this computer; the picture is not sent anywhere else.
 - Follow-up questions work from the latest picture's description, so detail it left out is lost. Florence-2 can be wrong,
   especially with small writing. It reads English best.
 - Writing in a picture could try to give orders, so it is only shown to requests that cannot run commands.
 - `JARVIS_VISION_DEVICE=cuda` uses the graphics card (usually full with llama-server running).
   `JARVIS_VISION_MODEL=florence-community/Florence-2-large-ft` is more accurate and slower.
+
+## Pictures with answers
+
+When it helps, Jarvis shows a picture with its answer:
+
+- You ask about a named person, place, animal or thing ("who is Ada Lovelace?", "what does a red panda look like?"):
+  the picture from the matching Wikipedia article. No match, no picture, so it does not guess with someone else's face.
+- News, or a link to an article: the article's own main picture.
+
+The web page shows it in the chat; the terminal saves it in `~/.cache/jarvis` (latest only) and prints where. The name
+you ask about is sent to Wikipedia, and pictures are downloaded from the site that has them (local and private
+addresses are refused). `JARVIS_IMAGES=off` turns this off; `JARVIS_SEARCH=off` turns off the Wikipedia ones. Article pictures need Playwright (see below).
 
 ## Chat or command
 
