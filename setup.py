@@ -18,6 +18,8 @@ def read_command():
     """One command, which may be pasted over several lines ending in \\ (or ^ on Windows)."""
     mark = "^" if os.name == "nt" else "\\"
     parts = [input("> ").strip()]
+    while parts[0].startswith("#"):              # a comment pasted along with the command
+        parts = [input("> ").strip()]
     while parts[-1].endswith(mark):
         parts[-1] = parts[-1][:-1].strip()
         parts.append(input("  ").strip())
@@ -32,12 +34,14 @@ def ask(saved):
         command = read_command() or (saved or {}).get("command", "")
         if re.search(r"(jarvis|web)\.py|jarvis-local", command):
             print("That starts Jarvis too, so it would start itself again. Give only the llama-server command.")
+        elif re.fullmatch(r"cd [^;&|]+", command):
+            print("That only changes folder. Paste the llama-server command; the folder is asked next.")
         elif command:
             break
     usual = (saved or {}).get("folder") or os.getcwd()
     print("Which folder should it run in? (the one you normally run it from)")
     while True:
-        folder = Path(input(f"[{usual}] > ").strip().strip("'\"") or usual).expanduser().resolve()
+        folder = Path(os.path.expanduser(input(f"[{usual}] > ").strip().strip("'\"") or usual)).resolve()
         if folder.is_dir():
             return {"command": command, "folder": str(folder)}
         print("There is no such folder.")

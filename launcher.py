@@ -70,12 +70,20 @@ def alive(process):
         return False
 
 
+def quit_signals():
+    """The signals that ask Jarvis to quit, as far as this system has them."""
+    return [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGBREAK")
+            if hasattr(signal, name)]
+
+
 def stop(process):
-    old = signal.signal(signal.SIGINT, signal.SIG_IGN)          # a second Ctrl+C must not leave it running
+    # Nothing may cut this short: a second Ctrl+C or `kill`, or the second hang-up a closing window sends.
+    old = {number: signal.signal(number, signal.SIG_IGN) for number in quit_signals()}
     try:
         if not alive(process):
             return
-        print("Stopping llama-server...", flush=True)
+        with contextlib.suppress(OSError):          # the window may be gone; the server must be stopped all the same
+            print("Stopping llama-server...", flush=True)
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
         else:
@@ -88,7 +96,8 @@ def stop(process):
                 if not alive(process):
                     return
     finally:
-        signal.signal(signal.SIGINT, old)
+        for number, handler in old.items():
+            signal.signal(number, handler)
 
 
 def last_lines():
@@ -114,7 +123,26 @@ def wait_until_ready(process):
 
 
 def leave(number, frame):
+    for other in quit_signals():                    # one is enough: another must not interrupt the shutting down
+        signal.signal(other, signal.SIG_IGN)
     raise SystemExit(128 + number)                  # so closing the terminal or `kill` still stops the server
+
+
+@contextlib.contextmanager
+def held():
+    """Keep a signal back until the server has been started and noted, or nobody would know to stop it."""
+    caught = []
+    old = {number: signal.getsignal(number) for number in quit_signals()}
+    for number, handler in old.items():
+        if handler != signal.SIG_IGN:
+            signal.signal(number, lambda number, frame: caught.append(number))
+    try:
+        yield
+    finally:
+        for number, handler in old.items():
+            signal.signal(number, handler)
+        if caught:
+            signal.raise_signal(caught[0])
 
 
 @contextlib.contextmanager
@@ -132,13 +160,13 @@ def llama():
         yield
         return
     handlers = {}
-    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
-        number = getattr(signal, name, None)
-        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+    for number in quit_signals():                    # Ctrl+C already has Python's own handler
+        if signal.getsignal(number) == signal.SIG_DFL:
             handlers[number] = signal.signal(number, leave)
     process = None
     try:
-        process = start(saved)
+        with held():
+            process = start(saved)
         wait_until_ready(process)
         yield
     finally:

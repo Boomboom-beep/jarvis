@@ -1531,9 +1531,13 @@ def execute(command):
         with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                               errors="replace", env=env, **RUN_OPTIONS) as process:
             running = process
-            for line in process.stdout:
-                show_output(line)
-                tail = (tail + line)[-4000:]
+            try:
+                for line in process.stdout:
+                    show_output(line)
+                    tail = (tail + line)[-4000:]
+            except SystemExit:
+                process.kill()          # `kill` or a closed window: quit now, without sitting out the command
+                raise
         if note:
             folder = Path(note).read_text().rstrip("\n")
             if folder and os.path.isdir(folder):
