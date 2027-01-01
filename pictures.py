@@ -15,16 +15,22 @@ MAX_BYTES = 8_000_000
 DEADLINE = 20                    # seconds for one download, however slowly it trickles in
 AGENT = {"User-Agent": "Jarvis/1.0 (personal assistant on the user's computer)"}
 # Only messages like these are worth asking the model about.
-MAYBE = re.compile(r"\b(who(?:'s| is| was| are| were)|tell me about|pictures?|photos?|images?|look(?:s|ed)? like|show me)\b",
-                   re.I)
+MAYBE = re.compile(r"\b((?:who|what|where)(?:'s|'re| is| was| are| were)|(?:tell me|what|how) about|pictures?|photos?"
+                   r"|images?|look(?:s|ed)? like|show me|describe|heard of|do you know|(?:info|information|facts?) (?:on|about)"
+                   r"|history of|visit(?:ing)?|(?:going|trip) to)\b", re.I)
 ASKED = re.compile(r"\b(pictures?|photos?|images?|look(?:s|ed)? like)\b", re.I)          # you asked to see it
-SUBJECT = """Decide whether a photo would help with the user's latest message. It helps when they ask who a particular
-named person is, ask to hear about a particular named person, place, animal, building or thing, or ask to see one.
+SUBJECT = """Decide whether a photo would help with the user's latest message. It usually does when the message is about
+something you can see: a particular named person, a place or landmark, an animal or plant, a building, vehicle, gadget,
+food, artwork or other physical thing, whether they ask what or who it is, ask about it, or plan to visit it.
 Reply with only its name, as an encyclopedia would title it, using earlier messages to work out "he", "she" or "it".
-Otherwise (files, commands, advice, explanations, ideas, private people such as friends or family) reply NONE."""
+Otherwise (files, commands, sums, word meanings, ideas, advice, weather, their own things, private people such as
+friends or family) reply NONE."""
 EXAMPLES = [("who is Marie Curie?", "Marie Curie"), ("show me the files here", "NONE"),
             ("what does a red panda look like?", "Red panda"), ("who is my sister's boss?", "NONE"),
-            ("tell me about the Eiffel Tower", "Eiffel Tower"), ("tell me about recursion", "NONE")]
+            ("tell me about the Eiffel Tower", "Eiffel Tower"), ("tell me about recursion", "NONE"),
+            ("what is an axolotl?", "Axolotl"), ("what is 12 times 8?", "NONE"),
+            ("I'm going to Kyoto next week", "Kyoto"), ("what's the weather in Leeds?", "NONE"),
+            ("do you know about the Concorde?", "Concorde"), ("what is my IP address?", "NONE")]
 
 
 def subject(text, earlier):
