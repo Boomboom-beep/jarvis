@@ -183,11 +183,17 @@ pip install -r requirements-vision.txt        # large: PyTorch and Transformers
 - `JARVIS_VISION_DEVICE=cuda` uses the graphics card (usually full with llama-server running).
   `JARVIS_VISION_MODEL=florence-community/Florence-2-large-ft` is more accurate and slower.
 
+## Formatting
+
+Answers can use Markdown. The web page shows bold, italics, lists, headings, code and links; the terminal shows bold,
+italics and code (set `NO_COLOR=1` for plain text). The voice does not read the marks out.
+
 ## Pictures with answers
 
 When it helps, Jarvis shows a picture with its answer:
 
-- You ask about a named person, place, animal or thing ("who is Ada Lovelace?", "what does a red panda look like?"):
+- You ask about something you can see, such as a named person, place, animal or object ("who is Ada Lovelace?",
+  "what is an axolotl?", "I'm going to Kyoto"):
   the picture from the matching Wikipedia article. No match, no picture, so it does not guess with someone else's face.
 - News, or a link to an article: the article's own main picture.
 
