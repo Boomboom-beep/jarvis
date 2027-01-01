@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Saves the command that starts llama-server, so that jarvis.py and web.py can start and stop it for you.
+
+    python setup.py            set or change the command
+    python setup.py --remove   forget it; you start llama-server yourself again
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import launcher
+
+
+def read_command():
+    """One command, which may be pasted over several lines ending in \\ (or ^ on Windows)."""
+    mark = "^" if os.name == "nt" else "\\"
+    parts = [input("> ").strip()]
+    while parts[-1].endswith(mark):
+        parts[-1] = parts[-1][:-1].strip()
+        parts.append(input("  ").strip())
+    return " ".join(filter(None, parts)).rstrip("& ")
+
+
+def ask(saved):
+    print("Paste the command that starts llama-server (the one you would type in a terminal).")
+    if saved:
+        print(f"Press Enter to keep: {saved['command']}")
+    while True:
+        command = read_command() or (saved or {}).get("command", "")
+        if re.search(r"(jarvis|web)\.py|jarvis-local", command):
+            print("That starts Jarvis too, so it would start itself again. Give only the llama-server command.")
+        elif command:
+            break
+    usual = (saved or {}).get("folder") or os.getcwd()
+    print("Which folder should it run in? (the one you normally run it from)")
+    while True:
+        folder = Path(input(f"[{usual}] > ").strip().strip("'\"") or usual).expanduser().resolve()
+        if folder.is_dir():
+            return {"command": command, "folder": str(folder)}
+        print("There is no such folder.")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Let Jarvis start llama-server for you.")
+    ap.add_argument("--remove", action="store_true", help="forget the saved command")
+    args = ap.parse_args(argv)
+    if args.remove:
+        launcher.CONFIG.unlink(missing_ok=True)
+        print("Removed. Start llama-server yourself before Jarvis.")
+        return 0
+    try:
+        try:
+            saved = launcher.load()
+        except launcher.jarvis.JarvisError:
+            saved = None                                     # a damaged file is simply replaced
+        new = ask(saved)
+    except (KeyboardInterrupt, EOFError):
+        print("\nNothing changed.")
+        return 130
+    launcher.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    with open(os.open(launcher.CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(new, f, indent=2)
+    print(f"Saved to {launcher.CONFIG}. jarvis.py and web.py now start llama-server and stop it when you quit.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1648,11 +1648,13 @@ def main(argv=None):
     ap.add_argument("--speak", action="store_true", help="read answers aloud")
     ap.add_argument("--wake", action="store_true", help='start by listening for "hey Jarvis"')
     args = ap.parse_args(argv)
+    import launcher                         # starts llama-server if setup.py saved a command for it
     try:
-        if args.question:
-            turn(" ".join(args.question), args.speak)
-        else:
-            chat(args.speak, args.wake)
+        with launcher.llama():
+            if args.question:
+                turn(" ".join(args.question), args.speak)
+            else:
+                chat(args.speak, args.wake)
     except JarvisError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

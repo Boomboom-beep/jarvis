@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import jarvis
+import launcher
 
 PAGES = Path(__file__).resolve().parent / "web"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -334,15 +335,22 @@ def main(argv=None):
         return 1
     server.daemon_threads = True
     address = f"http://127.0.0.1:{server.server_address[1]}/#key={Handler.key}"
-    print(f"{jarvis.BOT} is at:\n\n  {address}\n\nKeep that address to yourself. Press Ctrl+C to quit.", flush=True)
-    if not args.no_open:
-        webbrowser.open(address)
     try:
-        server.serve_forever()
+        with launcher.llama():                  # starts llama-server if setup.py saved a command for it
+            print(f"{jarvis.BOT} is at:\n\n  {address}\n\nKeep that address to yourself. Press Ctrl+C to quit.",
+                  flush=True)
+            if not args.no_open:
+                webbrowser.open(address)
+            try:
+                server.serve_forever()
+            finally:
+                stop_command()
     except KeyboardInterrupt:
         print()
+    except jarvis.JarvisError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
     finally:
-        stop_command()
         server.server_close()
     return 0
 
