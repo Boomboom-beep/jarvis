@@ -81,8 +81,8 @@ subscription. The model has one function (tool calling); web search needs none (
    wait for the model to load, and shut it down when you quit (Ctrl+C, closing the terminal, or `kill`). If a server
    is already running they use it and leave it alone. Its messages go to `~/.cache/jarvis/llama-server.log`.
    `python setup.py` changes the command, `python setup.py --remove` forgets it. The command is saved in
-   `~/.config/jarvis/llama.json` and run as you typed it. A force-kill (`kill -9`) cannot be caught and leaves the
-   server running.
+   `~/.config/jarvis/llama.json` and run as you typed it. If Jarvis is force-closed (`kill -9`) or crashes, the server is
+   ended at once. A command that detaches the server (`setsid`, `docker run -d`, `systemctl`) is out of reach.
 
 4. **Try it.**
 
