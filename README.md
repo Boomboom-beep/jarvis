@@ -71,7 +71,20 @@ subscription. The model has one function (tool calling); web search needs none (
    Linux also needs the audio libraries: `sudo pacman -S portaudio` (Arch, CachyOS) or
    `sudo apt install libportaudio2` (Debian, Ubuntu).
 
-3. **Try it.**
+3. **Let Jarvis start the server for you** (optional).
+
+   ```bash
+   python setup.py
+   ```
+
+   Paste your `llama-server` command and the folder you run it from. From then on `jarvis.py` and `web.py` start it,
+   wait for the model to load, and shut it down when you quit (Ctrl+C, closing the terminal, or `kill`). If a server
+   is already running they use it and leave it alone. Its messages go to `~/.cache/jarvis/llama-server.log`.
+   `python setup.py` changes the command, `python setup.py --remove` forgets it. The command is saved in
+   `~/.config/jarvis/llama.json` and run as you typed it. If Jarvis is force-closed (`kill -9`) or crashes, the server is
+   ended at once. A command that detaches the server (`setsid`, `docker run -d`, `systemctl`) is out of reach.
+
+4. **Try it.**
 
    ```bash
    python jarvis.py "say hello"

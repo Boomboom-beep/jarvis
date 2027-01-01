@@ -1531,9 +1531,13 @@ def execute(command):
         with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                               errors="replace", env=env, **RUN_OPTIONS) as process:
             running = process
-            for line in process.stdout:
-                show_output(line)
-                tail = (tail + line)[-4000:]
+            try:
+                for line in process.stdout:
+                    show_output(line)
+                    tail = (tail + line)[-4000:]
+            except SystemExit:
+                process.kill()          # `kill` or a closed window: quit now, without sitting out the command
+                raise
         if note:
             folder = Path(note).read_text().rstrip("\n")
             if folder and os.path.isdir(folder):
@@ -1648,11 +1652,13 @@ def main(argv=None):
     ap.add_argument("--speak", action="store_true", help="read answers aloud")
     ap.add_argument("--wake", action="store_true", help='start by listening for "hey Jarvis"')
     args = ap.parse_args(argv)
+    import launcher                         # starts llama-server if setup.py saved a command for it
     try:
-        if args.question:
-            turn(" ".join(args.question), args.speak)
-        else:
-            chat(args.speak, args.wake)
+        with launcher.llama():
+            if args.question:
+                turn(" ".join(args.question), args.speak)
+            else:
+                chat(args.speak, args.wake)
     except JarvisError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
