@@ -48,7 +48,7 @@ class Session:
         self.busy = False
         self.pending = None           # {"id": ..., "reply": None} while a command waits for a button
         self.shown = 0                # output characters of the current command
-        self.seen = time.monotonic()  # when the page last asked for news
+        self.seen = time.monotonic()  # when a page with Gestures ticked last asked for news
         self.watcher = None           # the camera, while gestures are on
         self.camera = threading.Lock()
 
@@ -59,7 +59,7 @@ class Session:
 
     # the four functions of jarvis.py that talk to the user
     def page_open(self):
-        return time.monotonic() - self.seen < 45          # it asks at least every 20 seconds
+        return time.monotonic() - self.seen < 45          # one with Gestures ticked asks at least every 20 seconds
 
     def gestures(self, on):
         """Turn the camera on or off for hand gestures."""
@@ -149,9 +149,10 @@ class Session:
             self.changed.notify_all()
             return True
 
-    def since(self, after, epoch, was_busy, wait=20):
-        """Events the page has not seen, waiting a while for one to happen."""
-        self.seen = time.monotonic()
+    def since(self, after, epoch, was_busy, wait=20, camera=False):
+        """Events the page has not seen, waiting a while for one to happen. `camera`: it has Gestures ticked."""
+        if camera:
+            self.seen = time.monotonic()
 
         def news():
             return self.epoch != epoch or len(self.events) > after or self.busy != was_busy
@@ -281,7 +282,8 @@ class Handler(BaseHTTPRequestHandler):
             after, epoch = max(0, int(query.get("after", 0))), int(query.get("epoch", 0))
         except ValueError:
             return self.reply(400, {"error": "Bad request."})
-        self.reply(200, {"name": jarvis.BOT, **session.since(after, epoch, query.get("busy") == "1")})
+        self.reply(200, {"name": jarvis.BOT, **session.since(after, epoch, query.get("busy") == "1",
+                                                            camera="camera" in query)})
 
     def do_POST(self):
         url = urlsplit(self.path)

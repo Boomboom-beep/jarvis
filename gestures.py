@@ -90,8 +90,8 @@ def model_file():
 # ---------------------------------------------------------------- comparing movements
 
 def describe(frames):
-    """A movement as STEPS evenly spaced (hand shape, how far it has moved, how much nearer it came), all measured in
-    hand sizes, so that where you sit does not matter."""
+    """A movement as STEPS evenly spaced (hand shape, how far it has moved, how much nearer it came, how far apart
+    thumb and first finger are), all measured in hand sizes, so that where you sit does not matter."""
     import numpy as np
     times = np.array([t for t, _ in frames])
     points = np.array([p for _, p in frames], dtype=float)                  # frame, point, x/y
@@ -100,31 +100,32 @@ def describe(frames):
     shape = (points - centre[:, None]) / size[:, None, None]
     move = (centre - centre[0]) / np.median(size)
     near = np.log(size / size[0])
-    values = np.concatenate([shape.reshape(len(frames), -1), move, near[:, None]], axis=1)
+    gap = np.linalg.norm(points[:, 4] - points[:, 8], axis=1) / size       # a pinch moves little else
+    values = np.concatenate([shape.reshape(len(frames), -1), move, near[:, None], gap[:, None]], axis=1)
     at = np.linspace(times[0], times[-1], STEPS)
     values = np.stack([np.interp(at, times, column) for column in values.T], axis=1)
-    return values[:, :42].reshape(STEPS, 21, 2), values[:, 42:44], values[:, 44]
+    return values[:, :42].reshape(STEPS, 21, 2), values[:, 42:44], values[:, 44], values[:, 45]
 
 
 def apart(a, b):
     import numpy as np
-    (shape, move, near), (shape2, move2, near2) = a, b
-    return float(np.mean(np.linalg.norm(shape - shape2, axis=2).mean(axis=1)
+    (shape, move, near, gap), (shape2, move2, near2, gap2) = a, b
+    return float(np.mean(np.linalg.norm(shape - shape2, axis=2).mean(axis=1) + 0.5 * np.abs(gap - gap2)
                          + 0.5 * np.linalg.norm(move - move2, axis=1) + np.abs(near - near2)))
 
 
 def change(movement):
     """How much happens in it: the furthest it gets from how it began."""
     import numpy as np
-    shape, move, near = movement
-    return float(np.max(np.linalg.norm(shape - shape[0], axis=2).mean(axis=1)
+    shape, move, near, gap = movement
+    return float(np.max(np.linalg.norm(shape - shape[0], axis=2).mean(axis=1) + 0.5 * np.abs(gap - gap[0])
                         + 0.5 * np.linalg.norm(move, axis=1) + np.abs(near)))
 
 
 def allowed(amount):
     """How far off a repeat may be. A held pose is easy to copy, and other poses are not far from it; a big movement is
-    never repeated as exactly as a small one."""
-    return 0.18 if amount < STILL else 0.35 + 0.1 * min(amount, 3)
+    never repeated as exactly as a small one, and a small one must not be matched by a hand doing something else."""
+    return 0.18 if amount < STILL else min(0.35 + 0.1 * min(amount, 3), max(0.18, 0.4 * amount))
 
 
 def trim(frames):
@@ -139,20 +140,35 @@ def trim(frames):
     run = max(runs, key=len)
     if len(run) < 5 or run[-1][0] - run[0][0] < 0.3:
         return None, "I could not see your hand for long enough. Keep it in view, with some light on it."
-    moving, before = [], 0
+    import numpy as np
+    smooth = [(t, np.mean([p for s, p in run[max(i - 2, 0):i + 3] if abs(s - t) < 0.045], axis=0))    # steadies jitter
+              for i, (t, _) in enumerate(run)]
+    bursts, before = [], 0                           # [first, last] picture of each separate movement
     for index in range(1, len(run)):
-        while run[index][0] - run[before][0] > 0.2:
+        while run[index][0] - run[before][0] > 0.21:
             before += 1
         start = min(before, index - 1)
-        if change(describe([run[start], run[index]])) / max(run[index][0] - run[start][0], 0.05) > 1.0:
-            moving.extend([start, index])
-    if moving:
-        first, last = run[min(moving)][0] - 0.1, run[max(moving)][0] + 0.1
-        part = [frame for frame in run if first <= frame[0] <= last]
-        if change(describe(part)) >= STILL:
-            if part[-1][0] - part[0][0] > LONGEST:
-                return None, "That took too long. Do one short movement."
-            return part, None
+        took = run[index][0] - run[start][0]
+        if took < 0.12:                              # pictures a moment apart differ by jitter alone
+            continue
+        if change(describe([smooth[start], smooth[index]])) / took > 1.0:
+            if bursts and run[start][0] - run[bursts[-1][1]][0] <= 0.2:
+                bursts[-1][1] = index
+            else:
+                bursts.append([start, index])
+    # Coming into view and leaving it are movements too, but not the gesture.
+    if run[0][0] - frames[0][0] > 0.2:
+        bursts = [(first, last) for first, last in bursts if run[first][0] - run[0][0] > 0.2]
+    if frames[-1][0] - run[-1][0] > 0.2:
+        bursts = [(first, last) for first, last in bursts if run[-1][0] - run[last][0] > 0.2]
+    parts = [[frame for frame in run if run[first][0] - 0.1 <= frame[0] <= run[last][0] + 0.1] for first, last in bursts]
+    parts = [part for part in parts if change(describe(part)) >= STILL]
+    if len(parts) > 1:
+        return None, "I saw more than one movement. Hold still, do it once, then hold still."
+    if parts:
+        if parts[0][-1][0] - parts[0][0][0] > LONGEST:
+            return None, "That took too long. Do one short movement."
+        return parts[0], None
     middle = (run[0][0] + run[-1][0]) / 2
     part = [frame for frame in run if abs(frame[0] - middle) <= POSE / 2]
     if len(part) < 3 or change(describe(part)) >= STILL:
@@ -286,7 +302,11 @@ def record():
                                f"or type s to skip{kept}. ").strip().lower()
                 if answer == "s":
                     if name in recorded:
-                        new[name] = recorded[name]
+                        twin = alike(recorded[name], new)
+                        if twin:
+                            print(f"Not kept: the old one is too like your new {NAMES[twin]} gesture.")
+                        else:
+                            new[name] = recorded[name]
                     break
                 for _ in range(5):
                     tracker.read()                           # throw away pictures that were waiting
