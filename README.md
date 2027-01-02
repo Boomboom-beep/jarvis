@@ -232,6 +232,9 @@ Then tick **Gestures** on the page; the camera is on only while it is ticked and
 - After a gesture, lower your hand or hold it still before the next. For two seconds only the same one counts again, so
   that moving your hand back is not taken for the opposite.
 - Only the positions of points on your hand are saved (`~/.config/jarvis/gestures.json`), never camera pictures.
+- `python setup.py --camera` opens a window with the webcam, the 21 points MediaPipe finds on your hand and their
+  pixel coordinates (0, 0 is the top left; the picture is mirrored). The same window is shown while you record. It needs
+  tkinter (`sudo pacman -S tk` on CachyOS). Close web.py's Gestures box first: one program can use the camera.
 - `JARVIS_CAMERA=1` uses a second camera. `python setup.py --remove-gestures` forgets the gestures.
 
 ## Chat or command

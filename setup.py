@@ -5,6 +5,7 @@
     python setup.py --remove   forget it; you start llama-server yourself again
     python setup.py --gestures record the hand gestures for pictures on the web page
     python setup.py --remove-gestures
+    python setup.py --camera   show the webcam with the hand points MediaPipe finds, and their coordinates
 """
 import argparse
 import json
@@ -62,12 +63,26 @@ def record_gestures():
     return 0
 
 
+def show_camera():
+    try:
+        gestures.watch()
+    except KeyboardInterrupt:
+        print()
+    except launcher.jarvis.JarvisError as e:
+        print(f"Error: {e}")
+        return 1
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Let Jarvis start llama-server for you.")
     ap.add_argument("--remove", action="store_true", help="forget the saved command")
     ap.add_argument("--gestures", action="store_true", help="only record hand gestures")
     ap.add_argument("--remove-gestures", action="store_true", help="forget the recorded gestures")
+    ap.add_argument("--camera", action="store_true", help="show what the camera and hand tracking see")
     args = ap.parse_args(argv)
+    if args.camera:
+        return show_camera()
     if args.gestures:
         return record_gestures()
     if args.remove_gestures:
