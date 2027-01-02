@@ -239,7 +239,7 @@ function refresh() {
 async function poll() {
   for (;;) {
     try {
-      const data = await (await api(`/api/events?after=${next}&epoch=${epoch}&busy=${busy ? 1 : 0}`)).json();
+      const data = await (await api(`/api/events?after=${next}&epoch=${epoch}&busy=${busy ? 1 : 0}${$("gestures").checked ? "&camera=1" : ""}`)).json();
       if (data.epoch !== epoch) { viewer.close(); log.textContent = ""; output = null; reply = null; unfinished.clear(); epoch = data.epoch; }
       if (problem.startsWith("Lost")) problem = "";
       document.title = $("name").textContent = data.name;
@@ -388,7 +388,7 @@ function act(name, byHand) {
 viewer.addEventListener("click", event => { if (event.target.dataset.do) act(event.target.dataset.do); });
 viewer.addEventListener("keydown", event => {
   const name = { ArrowRight: "next", ArrowLeft: "previous", "+": "zoom_in", "=": "zoom_in", "-": "zoom_out" }[event.key];
-  if (name) { event.preventDefault(); act(name); }
+  if (name && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); act(name); }     // Ctrl + and - zoom the browser
 });
 
 $("gestures").addEventListener("change", async () => {
@@ -404,7 +404,13 @@ $("gestures").addEventListener("change", async () => {
   box.disabled = false;
   refresh();
 });
-api("/api/gestures", { on: false }).catch(() => {});      // a reloaded page starts with the camera off
+// Closing or reloading the page that has the camera turns it off. Another page opening leaves it alone.
+window.addEventListener("pagehide", () => {
+  if (!$("gestures").checked) return;
+  $("gestures").checked = false;
+  fetch("/api/gestures", { method: "POST", keepalive: true, body: JSON.stringify({ on: false }),
+                           headers: { "X-Jarvis-Key": key, "Content-Type": "application/json" } }).catch(() => {});
+});
 
 // ---- voice out: web.py makes the sound with the same Kokoro voice
 function stopSpeaking() {
