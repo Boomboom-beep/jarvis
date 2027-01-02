@@ -26,7 +26,15 @@ main { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10
 .answer pre { background: var(--bg); border-radius: 8px; padding: 10px; }
 .answer a { color: var(--blue); unicode-bidi: isolate; }   /* a label cannot reorder the address after it */
 figure.message { margin: 0; white-space: normal; }
-figure img { display: block; max-width: 100%; max-height: 360px; border-radius: 8px; }
+figure img { display: block; max-width: 100%; max-height: 360px; border-radius: 8px; cursor: zoom-in; }
+#viewer { width: 94vw; height: 92vh; max-width: none; max-height: none; padding: 12px; border: 1px solid var(--line);
+          border-radius: 12px; background: var(--card); color: var(--text); }
+#viewer[open] { display: flex; flex-direction: column; gap: 8px; }
+#viewer::backdrop { background: rgba(0, 0, 0, .7); }
+#viewer p { margin: 0; text-align: center; overflow-wrap: anywhere; }
+#viewer .buttons { justify-content: center; flex-wrap: wrap; margin: 0; }
+#stage { flex: 1; min-height: 0; overflow: auto; display: flex; }
+#stage img { display: block; margin: auto; flex: none; }
 figcaption { font-size: 13px; margin-top: 6px; }
 figcaption a { color: var(--muted); }
 .answer { align-self: flex-start; background: var(--card); border: 1px solid var(--line); }

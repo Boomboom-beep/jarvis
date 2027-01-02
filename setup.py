@@ -3,6 +3,8 @@
 
     python setup.py            set or change the command
     python setup.py --remove   forget it; you start llama-server yourself again
+    python setup.py --gestures record the hand gestures for pictures on the web page
+    python setup.py --remove-gestures
 """
 import argparse
 import json
@@ -11,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 
+import gestures
 import launcher
 
 
@@ -47,10 +50,30 @@ def ask(saved):
         print("There is no such folder.")
 
 
+def record_gestures():
+    try:
+        gestures.record()
+    except (KeyboardInterrupt, EOFError):
+        print("\nGestures unchanged.")
+        return 130
+    except launcher.jarvis.JarvisError as e:
+        print(f"Error: {e}")
+        return 1
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Let Jarvis start llama-server for you.")
     ap.add_argument("--remove", action="store_true", help="forget the saved command")
+    ap.add_argument("--gestures", action="store_true", help="only record hand gestures")
+    ap.add_argument("--remove-gestures", action="store_true", help="forget the recorded gestures")
     args = ap.parse_args(argv)
+    if args.gestures:
+        return record_gestures()
+    if args.remove_gestures:
+        gestures.CONFIG.unlink(missing_ok=True)
+        print("Gestures forgotten.")
+        return 0
     if args.remove:
         launcher.CONFIG.unlink(missing_ok=True)
         print("Removed. Start llama-server yourself before Jarvis.")
@@ -68,6 +91,13 @@ def main(argv=None):
     with open(os.open(launcher.CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump(new, f, indent=2)
     print(f"Saved to {launcher.CONFIG}. jarvis.py and web.py now start llama-server and stop it when you quit.")
+    try:
+        answer = input("\nRecord hand gestures for the pictures now? [y/N] ")
+    except (KeyboardInterrupt, EOFError):
+        print()
+        return 0
+    if answer.strip().lower() in ("y", "yes"):
+        return record_gestures()
     return 0
 
 

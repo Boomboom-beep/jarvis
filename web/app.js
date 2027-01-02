@@ -173,6 +173,8 @@ function show(event) {
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;      // or you are reading further up
     image.onload = () => { if (atEnd) log.scrollTop = log.scrollHeight; };
     image.src = event.data;
+    image.title = "Click to enlarge";
+    image.addEventListener("click", () => view([...log.querySelectorAll("figure img")].indexOf(image)));
     const link = element("a", "", event.title);
     if (/^https?:\/\//i.test(event.source)) link.href = event.source;
     link.target = "_blank";
@@ -182,7 +184,10 @@ function show(event) {
     figure.append(image, caption);
     add(figure);
   } else if (event.type === "note") add(element("div", "message note", event.text));
-  else if (event.type === "error") {
+  else if (event.type === "gesture") {
+    if (live && $("gestures").checked) act(event.name, true);     // old ones are not repeated after a reload
+  } else if (event.type === "error") {
+    if (event.camera) $("gestures").checked = false;
     follow = false;
     if (reply) { finishReply(reply); reply = null; }
     add(element("div", "message error", event.text));
@@ -235,7 +240,7 @@ async function poll() {
   for (;;) {
     try {
       const data = await (await api(`/api/events?after=${next}&epoch=${epoch}&busy=${busy ? 1 : 0}`)).json();
-      if (data.epoch !== epoch) { log.textContent = ""; output = null; reply = null; unfinished.clear(); epoch = data.epoch; }
+      if (data.epoch !== epoch) { viewer.close(); log.textContent = ""; output = null; reply = null; unfinished.clear(); epoch = data.epoch; }
       if (problem.startsWith("Lost")) problem = "";
       document.title = $("name").textContent = data.name;
       data.events.forEach(show);
@@ -334,6 +339,72 @@ box.addEventListener("keydown", event => {
 });
 
 $("new").addEventListener("click", () => { problem = ""; stopSpeaking(); choose(null); api("/api/new", {}).catch(fail); });
+
+// ---- the picture viewer: by button, key or hand gesture
+const viewer = $("viewer"), stage = $("stage"), shownImage = stage.querySelector("img");
+let viewing = 0, zoom = 1;
+
+function resize() {
+  const fit = Math.min(stage.clientWidth / shownImage.naturalWidth, stage.clientHeight / shownImage.naturalHeight);
+  if (!Number.isFinite(fit)) return;
+  shownImage.style.width = `${shownImage.naturalWidth * fit * zoom}px`;
+  stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
+  stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
+}
+shownImage.addEventListener("load", resize);
+window.addEventListener("resize", () => { if (viewer.open) resize(); });
+
+function view(index) {
+  const pictures = log.querySelectorAll("figure img");
+  if (!pictures.length) return;
+  viewing = Math.max(0, Math.min(index, pictures.length - 1));
+  zoom = 1;
+  $("caption").textContent = `${viewing + 1} of ${pictures.length}: ${pictures[viewing].alt}`;
+  shownImage.alt = pictures[viewing].alt;
+  if (!viewer.open) viewer.showModal();
+  if (shownImage.src === pictures[viewing].src) resize();
+  else shownImage.src = pictures[viewing].src;
+}
+
+let hintTimer = 0;
+function act(name, byHand) {
+  const count = log.querySelectorAll("figure img").length;
+  if (name === "close") return viewer.close();
+  if (!count) return;
+  if (!viewer.open) {
+    view(count - 1);                                      // the latest picture
+    if (name === "next" || name === "previous") { if (name === "previous") view(count - 2); }
+    else if (name === "zoom_in") { zoom = 1.5; resize(); }
+  } else if (name === "next" || name === "previous") view(viewing + (name === "next" ? 1 : -1));
+  else if (name === "zoom_in") { zoom = Math.min(zoom * 1.5, 6); resize(); }
+  else if (zoom > 1) { zoom = Math.max(zoom / 1.5, 1); resize(); }
+  else viewer.close();                                    // zooming out of the whole picture leaves it
+  if (byHand) {
+    $("hint").textContent = `(${name.replace("_", " ")})`;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => { $("hint").textContent = ""; }, 1500);
+  }
+}
+viewer.addEventListener("click", event => { if (event.target.dataset.do) act(event.target.dataset.do); });
+viewer.addEventListener("keydown", event => {
+  const name = { ArrowRight: "next", ArrowLeft: "previous", "+": "zoom_in", "=": "zoom_in", "-": "zoom_out" }[event.key];
+  if (name) { event.preventDefault(); act(name); }
+});
+
+$("gestures").addEventListener("change", async () => {
+  problem = "";
+  const box = $("gestures"), on = box.checked;
+  box.disabled = true;                                   // the camera takes a moment to start
+  try {
+    await api("/api/gestures", { on });
+  } catch (error) {
+    box.checked = false;
+    problem = error.message;
+  }
+  box.disabled = false;
+  refresh();
+});
+api("/api/gestures", { on: false }).catch(() => {});      // a reloaded page starts with the camera off
 
 // ---- voice out: web.py makes the sound with the same Kokoro voice
 function stopSpeaking() {

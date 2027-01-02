@@ -15,12 +15,14 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import wave
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import gestures
 import jarvis
 import launcher
 
@@ -46,6 +48,9 @@ class Session:
         self.busy = False
         self.pending = None           # {"id": ..., "reply": None} while a command waits for a button
         self.shown = 0                # output characters of the current command
+        self.seen = time.monotonic()  # when the page last asked for news
+        self.watcher = None           # the camera, while gestures are on
+        self.camera = threading.Lock()
 
     def add(self, kind, **data):
         with self.changed:
@@ -53,6 +58,20 @@ class Session:
             self.changed.notify_all()
 
     # the four functions of jarvis.py that talk to the user
+    def page_open(self):
+        return time.monotonic() - self.seen < 45          # it asks at least every 20 seconds
+
+    def gestures(self, on):
+        """Turn the camera on or off for hand gestures."""
+        with self.camera:
+            if self.watcher and (not on or not self.watcher.running()):
+                self.watcher.stop()
+                self.watcher = None
+            if on and not self.watcher:
+                self.seen = time.monotonic()
+                self.watcher = gestures.Watcher(lambda name: self.add("gesture", name=name),
+                                                lambda text: self.add("error", text=text, camera=True), self.page_open)
+
     def say(self, text=""):
         if text.strip():
             self.add("note", text=text.strip("\n"))
@@ -132,6 +151,8 @@ class Session:
 
     def since(self, after, epoch, was_busy, wait=20):
         """Events the page has not seen, waiting a while for one to happen."""
+        self.seen = time.monotonic()
+
         def news():
             return self.epoch != epoch or len(self.events) > after or self.busy != was_busy
         with self.changed:
@@ -295,6 +316,9 @@ class Handler(BaseHTTPRequestHandler):
                 if session.answer(data.get("id"), data.get("reply")):
                     return self.reply(200, {})
                 return self.reply(409, {"error": "That command is no longer waiting."})
+            if url.path == "/api/gestures":
+                session.gestures(bool(data.get("on")))
+                return self.reply(200, {})
             if url.path == "/api/stop":
                 return self.reply(200, {"stopped": stop_command()})
             if url.path == "/api/new":
@@ -345,6 +369,7 @@ def main(argv=None):
                 server.serve_forever()
             finally:
                 stop_command()
+                session.gestures(False)
     except KeyboardInterrupt:
         print()
     except jarvis.JarvisError as e:
