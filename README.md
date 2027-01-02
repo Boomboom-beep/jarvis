@@ -214,6 +214,26 @@ The web page shows it in the chat; the terminal saves it in `~/.cache/jarvis` (l
 you ask about is sent to Wikipedia, and pictures are downloaded from the site that has them (local and private
 addresses are refused). `JARVIS_IMAGES=off` turns this off; `JARVIS_SEARCH=off` turns off the Wikipedia ones. Article pictures need Playwright (see below).
 
+## Hand gestures for pictures
+
+On the web page you can zoom in and out and move to the next or previous picture with your hand in front of the camera.
+
+```bash
+pip install -r requirements-gestures.txt
+python setup.py --gestures
+```
+
+For each of the four, press Enter, do your gesture, hold still, and press Enter again. Keep your gesture hand in view
+and use the other for the keyboard. A gesture can be a short movement (a swipe, a pinch opening) or a pose you hold.
+Then tick **Gestures** on the page; the camera is on only while it is ticked and the page is open.
+
+- A gesture opens the latest picture full size. Zooming out of the whole picture closes it. The buttons, arrow keys and
+  `+` / `-` do the same.
+- After a gesture, lower your hand or hold it still before the next. For two seconds only the same one counts again, so
+  that moving your hand back is not taken for the opposite.
+- Only the positions of points on your hand are saved (`~/.config/jarvis/gestures.json`), never camera pictures.
+- `JARVIS_CAMERA=1` uses a second camera. `python setup.py --remove-gestures` forgets the gestures.
+
 ## Chat or command
 
 Jarvis first asks the model whether your message needs a command. If not, it just talks. This adds a short delay, and it

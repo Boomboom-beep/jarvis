@@ -9,6 +9,7 @@
 <body>
   <header>
     <h1 id="name">Jarvis</h1>
+    <label><input type="checkbox" id="gestures" autocomplete="off"> Gestures</label>
     <label><input type="checkbox" id="wake" autocomplete="off"> Wake word</label>
     <label><input type="checkbox" id="aloud"> Read aloud</label>
     <button id="new" type="button">New chat</button>
@@ -25,6 +26,17 @@
       <button id="send" class="primary" type="submit">Send</button>
     </form>
   </footer>
+  <dialog id="viewer" aria-label="Picture">
+    <div id="stage"><img alt=""></div>
+    <p><span id="caption"></span> <span id="hint" role="status"></span></p>
+    <div class="buttons">
+      <button type="button" data-do="previous">Previous</button>
+      <button type="button" data-do="zoom_out">Zoom out</button>
+      <button type="button" data-do="zoom_in">Zoom in</button>
+      <button type="button" data-do="next">Next</button>
+      <button type="button" data-do="close">Close</button>
+    </div>
+  </dialog>
   <script src="/app.js"></script>
 </body>
 </html>
