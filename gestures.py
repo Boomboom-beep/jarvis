@@ -5,6 +5,7 @@ Only the positions of 21 points on your hand are kept. Camera pictures are never
 """
 import json
 import os
+import sys
 import threading
 import time
 import urllib.request
@@ -12,6 +13,7 @@ from collections import deque
 from pathlib import Path
 
 import jarvis
+import preview
 
 NAMES = {"zoom_in": "zoom in", "zoom_out": "zoom out", "next": "next picture", "previous": "previous (last) picture"}
 CONFIG = Path.home() / ".config" / "jarvis" / "gestures.json"
@@ -41,6 +43,7 @@ class Tracker:
         model = model_file()
         number = os.environ.get("JARVIS_CAMERA", "0")
         self.cv2, self.mp, self.last = cv2, mp, -1
+        self.picture, self.found = None, None          # the latest camera picture and hand, for the preview window
         self.camera = cv2.VideoCapture(int(number) if number.isdigit() else number)
         if not self.camera.isOpened():
             self.camera.release()
@@ -63,6 +66,7 @@ class Tracker:
         image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB,
                               data=self.cv2.cvtColor(picture, self.cv2.COLOR_BGR2RGB))
         found = self.hands.detect_for_video(image, self.last).hand_landmarks
+        self.picture, self.found = picture, [(point.x, point.y) for point in found[0]] if found else None
         if not found:
             return now, None
         wide = picture.shape[1] / picture.shape[0]               # so a step sideways measures the same as one up
@@ -261,26 +265,46 @@ def save(recorded):
     part.replace(CONFIG)
 
 
-def capture(tracker):
-    """Watch the hand until Enter is pressed."""
-    frames, stop, problem = [], threading.Event(), []
+_typed = b""
 
-    def watch():
-        try:
-            while not stop.is_set():
-                frames.append(tracker.read())
-        except Exception as e:
-            problem.append(e)
-    thread = threading.Thread(target=watch, daemon=True)
-    thread.start()
+
+def ask(prompt):
+    """Like input(). With a window open in another thread input() cannot be used: it lets Tk run inside it, which ends
+    the program."""
+    global _typed
+    print(prompt, end="", flush=True)
+    while b"\n" not in _typed:
+        more = os.read(sys.stdin.fileno(), 1024)
+        if not more:
+            raise EOFError
+        _typed += more
+    line, _typed = _typed.split(b"\n", 1)
+    return line.decode(errors="replace").rstrip("\r")
+
+
+def capture(feed):
+    """Watch the hand until Enter is pressed."""
+    feed.begin()
     try:
-        input("Recording. Do the gesture, hold your hand still, then press Enter.")
+        ask("Recording. Do the gesture, hold your hand still, then press Enter.")
     finally:
-        stop.set()
-        thread.join()
-    if problem:
-        raise jarvis.JarvisError(str(problem[0]))
+        frames = feed.end()
     return frames
+
+
+def watch():
+    """Show the camera and the hand points until the window is closed."""
+    root = preview.window()
+    try:
+        feed = preview.Feed(Tracker())
+    except BaseException:
+        root.destroy()
+        raise
+    print("Showing the camera. Close the window, or press Ctrl+C here, to stop.")
+    try:
+        preview.show(root, feed)
+    finally:
+        feed.close()
 
 
 def record():
@@ -290,42 +314,59 @@ def record():
     except jarvis.JarvisError:
         recorded = {}
     print("Starting the camera...")
-    tracker = Tracker()
-    print("\nSit as you normally would, with your gesture hand in view of the camera, and use your other hand for Enter.\n"
-          "A gesture can be a short movement (a swipe, a pinch opening) or a pose you hold.")
-    new = {}
     try:
-        for number, (name, label) in enumerate(NAMES.items(), 1):
-            while True:
-                kept = " (keeps the old one)" if name in recorded else ""
-                answer = input(f"\n{number}/{len(NAMES)} {label.upper()}: press Enter to start, "
-                               f"or type s to skip{kept}. ").strip().lower()
-                if answer == "s":
-                    if name in recorded:
-                        twin = alike(recorded[name], new)
-                        if twin:
-                            print(f"Not kept: the old one is too like your new {NAMES[twin]} gesture.")
-                        else:
-                            new[name] = recorded[name]
-                    break
-                for _ in range(5):
-                    tracker.read()                           # throw away pictures that were waiting
-                frames, problem = trim(capture(tracker))
-                if not problem:
-                    twin = alike(frames, new)
-                    problem = twin and f"That is too like your {NAMES[twin]} gesture. Make them more different."
-                if problem:
-                    print(problem)
-                    continue
-                start = frames[0][0]
-                new[name] = [(t - start, points) for t, points in frames]
-                print("Got it.")
-                break
+        root = preview.window()                      # shows what the camera sees while you record
+    except jarvis.JarvisError as e:
+        root = None
+        print(f"(Recording without the camera window. {e})")
+    try:
+        feed = preview.Feed(Tracker())
+    except BaseException:
+        if root:
+            root.destroy()
+        raise
+    try:
+        if root:
+            print("A window shows the camera and your hand. Click back on this terminal before pressing Enter.")
+            new = preview.show(root, feed, lambda: ask_each(feed, recorded))
+        else:
+            new = ask_each(feed, recorded)
     finally:
-        tracker.close()
+        feed.close()
     save(new)
     print(f"\nSaved {len(new)} gestures. In web.py's page, tick Gestures. Run this again to change them."
           if new else "\nNo gestures saved.")
+
+
+def ask_each(feed, recorded):
+    print("\nSit as you normally would, with your gesture hand in view of the camera, and use your other hand for Enter.\n"
+          "A gesture can be a short movement (a swipe, a pinch opening) or a pose you hold.")
+    new = {}
+    for number, (name, label) in enumerate(NAMES.items(), 1):
+        while True:
+            kept = " (keeps the old one)" if name in recorded else ""
+            answer = ask(f"\n{number}/{len(NAMES)} {label.upper()}: press Enter to start, "
+                           f"or type s to skip{kept}. ").strip().lower()
+            if answer == "s":
+                if name in recorded:
+                    twin = alike(recorded[name], new)
+                    if twin:
+                        print(f"Not kept: the old one is too like your new {NAMES[twin]} gesture.")
+                    else:
+                        new[name] = recorded[name]
+                break
+            frames, problem = trim(capture(feed))
+            if not problem:
+                twin = alike(frames, new)
+                problem = twin and f"That is too like your {NAMES[twin]} gesture. Make them more different."
+            if problem:
+                print(problem)
+                continue
+            start = frames[0][0]
+            new[name] = [(t - start, points) for t, points in frames]
+            print("Got it.")
+            break
+    return new
 
 
 # ---------------------------------------------------------------- watching, for web.py
